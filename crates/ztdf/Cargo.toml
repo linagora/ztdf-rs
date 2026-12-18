@@ -1,0 +1,13 @@
+[package]
+name = "ztdf"
+description = "Zero Trust Data Format (ZTDF) objects, interoperable with OpenTDF"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Nothing to publish before the first feature.
+publish = false
+
+[lints]
+workspace = true
