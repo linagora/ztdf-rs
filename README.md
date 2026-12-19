@@ -31,7 +31,7 @@ ztdf decrypt document.pdf.tdf --kas-endpoint https://platform.example.com --outp
 ```
 
 - `--kas-endpoint` is where the key request goes: the address under which the KAS's Connect service is served, such as an OpenTDF platform's address, or a relay's. It always comes from you. The address that the object keeps for its KAS is only sent along with the request, and is never contacted.
-- The token comes from the environment variable that `--token-env` names (`ZTDF_TOKEN` by default), never from the command line.
+- The token comes from the environment variable that `--token-env` names (`ZTDF_TOKEN` by default), never from the command line. It is sent over `https://`, or over plain `http://` to `localhost`, `127.0.0.1` or `::1`, where a test stack or a local relay listens. The tool refuses any other `http://` endpoint, naming its host, before it sends anything.
 - Decryption is all or nothing. The policy binding, the hash of every segment and the root signature are checked before any plaintext is released, and no file is written for an object that fails a check.
 
 What it reads so far: TDF 4.3.0 objects with one RSA-wrapped key access object, as `otdfctl` 0.39.0 writes them. It refuses, with a reason of its own, objects of an older schema, EC-wrapped and hybrid keys, split keys, assertions, and other ciphers or layouts. [docs/interop-notes.md](docs/interop-notes.md) records what was observed on real objects, and how.

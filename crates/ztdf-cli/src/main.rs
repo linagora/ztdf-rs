@@ -42,7 +42,8 @@ struct Decrypt {
     /// The address under which the KAS's Connect service is served, such as
     /// https://platform.example.com: the key request goes to this address
     /// followed by /kas.AccessService/Rewrap. It is never taken from the
-    /// object, which keeps the KAS's canonical address.
+    /// object, which keeps the KAS's canonical address. The access token is
+    /// sent over https, or over plain http to localhost only.
     #[arg(long)]
     kas_endpoint: String,
 

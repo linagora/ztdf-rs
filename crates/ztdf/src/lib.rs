@@ -18,7 +18,8 @@
 //! The key comes from a [`KeyAccessClient`]. [`opentdf::OpenTdfClient`] is the
 //! one for OpenTDF's KAS: the caller gives it the KAS's endpoint, a token and
 //! an HTTP transport, so that the library does no network input or output of
-//! its own.
+//! its own. It sends the token over `https://`, or over plain `http://` to
+//! this machine only.
 
 mod archive;
 mod crypto;

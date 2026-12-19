@@ -193,6 +193,16 @@ fn decrypt(kas: &FakeKas) -> Result<Vec<u8>, Error> {
     pollster::block_on(tdf.decrypt(&client(kas)))
 }
 
+fn decrypt_at(kas: &FakeKas, endpoint: &str) -> Result<Vec<u8>, Error> {
+    let tdf = Tdf::parse(&fixture("hello.tdf")).expect("the object parses");
+    let client = OpenTdfClient::new(
+        kas,
+        KasEndpoint::new(endpoint),
+        AccessToken::new("a-bearer-token"),
+    );
+    pollster::block_on(tdf.decrypt(&client))
+}
+
 #[test]
 fn decrypts_through_the_endpoint_the_caller_gave() {
     let kas = FakeKas::new(Answer::Release);
@@ -279,5 +289,83 @@ fn reports_an_answer_that_is_not_the_protocol() {
     match decrypt(&kas) {
         Err(Error::Kas(KasError::Protocol(_))) => {}
         other => panic!("expected an answer that is not valid, got {other:?}"),
+    }
+}
+
+#[test]
+fn does_not_send_the_token_over_plain_http_to_a_remote_host() {
+    // Each of these is read as plain http to a host other than the local
+    // machine, by a URL parser or by a browser, whatever it looks like.
+    for endpoint in [
+        "http://kas.example.test",
+        "http://kas.example.test:8080/api/opentdf",
+        "HTTP://KAS.EXAMPLE.TEST/",
+        "http://10.0.0.1:8080",
+        "http://[2001:db8::1]:8080",
+        "http://localhost.example.test",
+        "http://127.0.0.1.example.test",
+        "http://localhost@kas.example.test",
+        "http://localhost:80@kas.example.test/",
+        "http://kas.example.test\\@localhost/",
+        "http://kas.example.test#@localhost/",
+        "http://kas.example.test?@localhost/",
+        "http:kas.example.test",
+        "http:/kas.example.test",
+        "http:///kas.example.test",
+        "http:\\\\kas.example.test",
+        " http://kas.example.test",
+        "\u{1}http://kas.example.test",
+        "http://kas.example.test\u{1f}",
+        "ht\ttp://kas.example.test",
+        "http://[::1",
+        "http://",
+    ] {
+        let kas = FakeKas::new(Answer::Release);
+
+        match decrypt_at(&kas, endpoint) {
+            Err(Error::Kas(error @ KasError::InsecureEndpoint { .. })) => {
+                assert!(error.to_string().contains("https"), "{endpoint}: {error}")
+            }
+            other => panic!("{endpoint}: expected the token to be held back, got {other:?}"),
+        }
+        assert!(
+            kas.requests.borrow().is_empty(),
+            "{endpoint}: the token was sent"
+        );
+    }
+}
+
+#[test]
+fn sends_the_token_over_https_or_plain_http_to_the_local_machine() {
+    for (endpoint, rewrap_url) in [
+        (
+            "https://kas.example.test/api/opentdf",
+            "https://kas.example.test/api/opentdf/kas.AccessService/Rewrap",
+        ),
+        (
+            "http://localhost:28080",
+            "http://localhost:28080/kas.AccessService/Rewrap",
+        ),
+        (
+            "HTTP://LOCALHOST",
+            "HTTP://LOCALHOST/kas.AccessService/Rewrap",
+        ),
+        (
+            "http://127.0.0.1:8080/api/opentdf/",
+            "http://127.0.0.1:8080/api/opentdf/kas.AccessService/Rewrap",
+        ),
+        (
+            "http://[::1]:8080",
+            "http://[::1]:8080/kas.AccessService/Rewrap",
+        ),
+    ] {
+        let kas = FakeKas::new(Answer::Release);
+
+        assert_eq!(
+            decrypt_at(&kas, endpoint).expect("the object decrypts"),
+            b"hello, ztdf\n",
+            "{endpoint}"
+        );
+        assert_eq!(kas.only_request().url, rewrap_url);
     }
 }

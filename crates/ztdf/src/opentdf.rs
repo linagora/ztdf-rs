@@ -11,6 +11,7 @@ mod rewrap;
 
 use core::fmt;
 use core::future::Future;
+use std::net::IpAddr;
 use std::sync::OnceLock;
 
 use zeroize::Zeroizing;
@@ -26,6 +27,12 @@ use rewrap::SessionKey;
 /// `https://platform.example.com`. A relay that forwards the platform's calls
 /// has its own, such as `https://portal.example.com/api/opentdf`. It is the
 /// caller's to choose, and never the address that an object keeps for its KAS.
+///
+/// The client sends its access token to this address, so it refuses a plain
+/// `http://` endpoint on another machine, where anyone on the path could read
+/// the token: [`KasError::InsecureEndpoint`], before anything is sent. Plain
+/// `http://` is accepted for `localhost`, `127.0.0.1` and `::1`, where a test
+/// stack or a local relay listens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KasEndpoint(String);
 
@@ -41,10 +48,52 @@ impl KasEndpoint {
     pub fn rewrap_url(&self) -> String {
         format!("{}/kas.AccessService/Rewrap", self.0)
     }
+
+    /// The host that the endpoint names, if the access token must not be sent
+    /// to it: the endpoint is plain `http://` and the host is not this machine.
+    ///
+    /// The endpoint is read as a browser reads a URL, so that no spelling makes
+    /// a remote host look local: tabs and line breaks are dropped, spaces and
+    /// control characters around it are stripped, a backslash ends the host as
+    /// a slash does, and the slashes after `http:` may be fewer or more than
+    /// two.
+    fn host_that_would_see_the_token(&self) -> Option<String> {
+        let url: String = self
+            .0
+            .trim_matches(|c: char| c <= ' ')
+            .chars()
+            .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+            .collect();
+        // A browser reads `http:host`, `http:/host` and `http:\\host` as it reads
+        // `http://host`: any run of slashes and backslashes follows the scheme.
+        let rest = match url.get(..5) {
+            Some(scheme) if scheme.eq_ignore_ascii_case("http:") => &url[5..],
+            _ => return None,
+        };
+        let authority = rest
+            .trim_start_matches(['/', '\\'])
+            .split(['/', '\\', '?', '#'])
+            .next()
+            .unwrap_or_default();
+        // What precedes the last `@` is a user name and a password.
+        let host_and_port = authority.rsplit('@').next().unwrap_or_default();
+        let host = match host_and_port.strip_prefix('[') {
+            // An IPv6 address. Without its closing bracket, it is not one.
+            Some(inside) => inside.split_once(']').map_or("", |(address, _)| address),
+            None => host_and_port.split(':').next().unwrap_or_default(),
+        };
+        let local = host.eq_ignore_ascii_case("localhost")
+            || host
+                .parse::<IpAddr>()
+                .is_ok_and(|address| address.is_loopback());
+        (!local).then(|| host.to_owned())
+    }
 }
 
 /// The bearer token that a KAS accepts, which the client sends with each
-/// request. It is wiped from memory when dropped, and never shown by `Debug`.
+/// request, over `https://` or over plain `http://` to this machine (see
+/// [`KasEndpoint`]). It is wiped from memory when dropped, and never shown by
+/// `Debug`.
 pub struct AccessToken(Zeroizing<String>);
 
 impl AccessToken {
@@ -169,6 +218,11 @@ impl<T> fmt::Debug for OpenTdfClient<T> {
 
 impl<T: HttpTransport> KeyAccessClient for OpenTdfClient<T> {
     async fn unwrap(&self, request: UnwrapRequest<'_>) -> Result<UnwrappedKey, KasError> {
+        // The token goes nowhere before this is settled.
+        if let Some(host) = self.endpoint.host_that_would_see_the_token() {
+            return Err(KasError::insecure_endpoint(host));
+        }
+
         let session = self
             .session
             .get_or_init(SessionKey::generate)
