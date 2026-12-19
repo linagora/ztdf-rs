@@ -26,7 +26,7 @@ The library is written from the public specification and protocol definitions of
 - Write the test first, at the seam where the behaviour shows, and no test elsewhere:
   1. The command line tool, end to end, against a real local OpenTDF platform: `ci/interop/test.sh`, which CI runs.
   2. `Tdf::decrypt` in process, with a stand-in for the KAS (`KeyAccessClient`, then `HttpTransport`) and objects that `otdfctl` wrote: `crates/ztdf/tests/decrypt.rs` and `opentdf.rs`.
-  3. The refusals of changed objects, as a table of changes: `crates/ztdf/tests/refusals.rs`. A new check adds a row that only that check can make pass. A row can also say the words that the refusal must carry, which OpenTDF's cross-SDK suite reads (docs/interop-notes.md, S1 to S4).
+  3. The refusals of changed objects, as a table of changes: `crates/ztdf/tests/refusals.rs`. A new check adds a row that only that check can make pass. A row can also say the words that the refusal must carry, which OpenTDF's cross-SDK suite reads (docs/interop-notes.md, S1 to S5).
   4. What other OpenTDF SDKs write and read, by OpenTDF's own cross-SDK test suite with the library plugged in as an SDK, which CI runs: `ci/xtest`, described in [docs/cross-sdk-suite.md](docs/cross-sdk-suite.md). A feature that the library declares to the suite is declared only when its tests pass, and the job's own scripts are tested offline: `ci/xtest/test-offline.sh`.
 
   Known-answer vectors for cryptography come with their source.

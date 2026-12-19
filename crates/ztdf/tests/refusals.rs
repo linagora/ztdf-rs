@@ -57,7 +57,7 @@ fn row(name: &'static str, object: Vec<u8>, expect: Expect) -> Row {
 impl Row {
     /// The refusal must also carry these words, as written. OpenTDF's
     /// cross-SDK suite looks for them in what a reader prints for a tampered
-    /// or malformed object (docs/interop-notes.md, S1 to S4), so a row that
+    /// or malformed object (docs/interop-notes.md, S1 to S5), so a row that
     /// says them keeps the wording from drifting away from what the suite reads.
     fn says(mut self, words: &'static [&'static str]) -> Self {
         self.says = words;
@@ -257,12 +257,14 @@ fn damaged_archives() -> Vec<Row> {
             "the bytes are not an archive",
             b"this is not a Zip archive".to_vec(),
             Expect::Archive,
-        ),
+        )
+        .says(&["not a TDF archive:"]),
         row(
             "the archive is cut short",
             whole[..whole.len() - 20].to_vec(),
             Expect::Archive,
-        ),
+        )
+        .says(&["not a TDF archive:"]),
         row(
             "a byte of the payload is changed inside the archive, whose CRC says so",
             {
