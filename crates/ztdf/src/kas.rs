@@ -4,8 +4,8 @@
 //! Decrypting an object needs its payload key, which only a KAS can release.
 //! [`KeyAccessClient`] is the seam: the library hands it a key access object
 //! and the policy that object guards, and gets the key back. OpenTDF's rewrap
-//! is one implementation; another protocol for a federated KAS is another
-//! implementation.
+//! ([`crate::opentdf::OpenTdfClient`]) is one implementation; another protocol
+//! for a federated KAS is another implementation.
 
 use core::fmt;
 use core::future::Future;

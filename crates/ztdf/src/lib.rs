@@ -14,12 +14,18 @@
 //!
 //! Decryption is all or nothing and happens in memory: no plaintext is
 //! released unless the object's checks all pass.
+//!
+//! The key comes from a [`KeyAccessClient`]. [`opentdf::OpenTdfClient`] is the
+//! one for OpenTDF's KAS: the caller gives it the KAS's endpoint, a token and
+//! an HTTP transport, so that the library does no network input or output of
+//! its own.
 
 mod archive;
 mod crypto;
 mod error;
 mod kas;
 mod manifest;
+pub mod opentdf;
 mod payload;
 mod tdf;
 
