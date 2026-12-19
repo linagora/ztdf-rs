@@ -53,6 +53,10 @@ impl fmt::Debug for UnwrappedKey {
 ///
 /// Implementations talk to the KAS in their protocol, with the credentials
 /// and at the address the caller chose.
+///
+/// The future that `unwrap` returns need not be `Send`: the library never
+/// moves it between threads, and a browser's `fetch`, which a WebAssembly
+/// build plugs in, could not be.
 pub trait KeyAccessClient {
     /// Asks the KAS to release the key of `request`.
     fn unwrap(

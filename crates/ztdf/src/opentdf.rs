@@ -125,6 +125,9 @@ impl core::error::Error for TransportError {}
 /// A command line tool plugs in an HTTP client, a browser its `fetch`. An
 /// answer with an error status is still an answer: only a request that fails to
 /// complete is an error.
+///
+/// The future that `post` returns need not be `Send`, so that a browser's
+/// `fetch` can be plugged in.
 pub trait HttpTransport {
     /// Sends the request and returns the response.
     fn post(
