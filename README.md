@@ -2,7 +2,7 @@
 
 A Rust implementation of the client side of the Zero Trust Data Format (ZTDF), compiled to WebAssembly for browsers and Node.js, with a command line tool. The objects it writes open with OpenTDF's SDKs, and the objects they write open with it.
 
-**Status:** the repository is being set up. Nothing is usable yet.
+**Status:** the first feature works. The command line tool decrypts the TDF 4.3.0 objects that OpenTDF's `otdfctl` writes, through the KAS of an OpenTDF platform. Writing objects, the other key types and the WebAssembly package are still to come. Nothing is published yet.
 
 ## Goals
 
@@ -21,15 +21,36 @@ The library is written from the public specification and protocol definitions, w
 | `ztdf` (crate) | the format, the cryptography and the KAS client interface |
 | `@linagora/ztdf` (npm, to come) | the WebAssembly package for browsers and Node.js |
 
-The command line tool comes with the first decryption feature.
+The command line tool is `ztdf`, from the `ztdf-cli` crate.
 
-## Building
+## Decrypting an object
+
+```sh
+export ZTDF_TOKEN=<an access token that the KAS accepts>
+ztdf decrypt document.pdf.tdf --kas-endpoint https://platform.example.com --output document.pdf
+```
+
+- `--kas-endpoint` is where the key request goes: the address under which the KAS's Connect service is served, such as an OpenTDF platform's address, or a relay's. It always comes from you. The address that the object keeps for its KAS is only sent along with the request, and is never contacted.
+- The token comes from the environment variable that `--token-env` names (`ZTDF_TOKEN` by default), never from the command line.
+- Decryption is all or nothing. The policy binding, the hash of every segment and the root signature are checked before any plaintext is released, and no file is written for an object that fails a check.
+
+What it reads so far: TDF 4.3.0 objects with one RSA-wrapped key access object, as `otdfctl` 0.39.0 writes them. It refuses, with a reason of its own, objects of an older schema, EC-wrapped and hybrid keys, split keys, assertions, and other ciphers or layouts. [docs/interop-notes.md](docs/interop-notes.md) records what was observed on real objects, and how.
+
+## Building and testing
 
 Rust 1.87 or later:
 
 ```sh
 cargo build --workspace
 cargo test --workspace
+```
+
+The interoperability test runs the tool against a real OpenTDF platform, with objects that `otdfctl` writes. It needs Docker, and `curl`, `openssl` and `python3`:
+
+```sh
+ci/interop/stack.sh up    # the platform, Keycloak and PostgreSQL, on ports 28080 and 28888
+ci/interop/test.sh
+ci/interop/stack.sh down
 ```
 
 ## Contributing

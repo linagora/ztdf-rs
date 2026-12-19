@@ -25,7 +25,7 @@ An object is a Zip archive written by otdfctl's default target mode (TDF 4.3.0).
 | O8 | `policy` is the base64 of `{"uuid": ..., "body": {"dataAttributes": ..., "dissem": ...}}`. Both arrays can be `null` when empty. With an attribute, `dataAttributes` holds objects with `attribute`, `displayName`, `isDefault`, `pubKey` and `kasURL`. | | Objects written with and without `--attr` |
 | O9 | `policyBinding.hash` is the base64 of the 64 hexadecimal digits of HMAC-SHA256 over the policy string, keyed with the payload key. The string that is authenticated is the base64 text exactly as the manifest holds it. | The specification says base64 of the HMAC. | Recomputed from the unwrapped key |
 | O10 | A segment's `hash` (`segmentHashAlg` `GMAC`) is the base64 of its 16 byte AES-GCM tag. `rootSignature.sig` (`alg` `HS256`) is the base64 of HMAC-SHA256, keyed with the payload key, over the concatenation of the segments' raw hashes in order. | | Recomputed, for objects of one, two and three segments |
-| O11 | With `--target-mode 4.2.2`, the manifest has no `schemaVersion`, and the root signature and the segments' hashes are the base64 of the hexadecimal digits, as the policy binding is in 4.3.0. The library refuses these objects. | | Object written with `--target-mode 4.2.2` |
+| O11 | With `--target-mode 4.2.2`, the manifest has no `schemaVersion`, and the root signature and the segments' hashes are the base64 of the hexadecimal digits, as the policy binding is in 4.3.0. The root signature is the HMAC-SHA256, keyed with the payload key, of the hexadecimal digits of the segment hash, not of its raw bytes. The library refuses these objects. | | Object of one segment written with `--target-mode 4.2.2`, recomputed |
 | O12 | With `--with-assertions`, the manifest gains an `assertions` array whose entries have `id`, `type`, `scope`, `appliesToState`, `statement` and `binding` (`method` `jws`). The library refuses these objects. | | Object written with an assertion of the help text's example |
 
 ## KAS protocol
@@ -44,3 +44,14 @@ The platform serves the rewrap at `/kas.AccessService/Rewrap`, at the root of it
 | K8 | A refused key access object does not fail the request: HTTP 200 with `"status": "fail"` and an `error`, for instance `invalid_argument: request error\nrpc error: code = InvalidArgument desc = bad request` when the policy does not match the binding, and `permission_denied: request error\nrpc error: code = PermissionDenied desc = forbidden` when the caller lacks the attribute. | Own requests with a modified policy, and with an object under an attribute that nobody holds |
 | K9 | An invalid token fails the whole request: HTTP 401 with `{"code": "unauthenticated", "message": "unauthenticated"}`. | Own requests |
 | K10 | A client-credentials token comes from `POST /auth/realms/opentdf/protocol/openid-connect/token` of Keycloak, with `grant_type=client_credentials`, and has the type `Bearer`. | curl |
+| K11 | The platform does not look at the key access object's `url`: an object whose `url` is `http://kas.invalid/kas` is rewrapped all the same, when the request reaches the platform. | `ci/interop/test.sh`, the case of an object whose KAS address is not served |
+
+## Not observed yet
+
+The library refuses what it has not seen on a real object, rather than guess. These are the cases where another tool may well write something else, and where the cross-SDK suite will tell:
+
+- Archive entries that are compressed, or a manifest named `manifest.json` (the specification's name; otdfctl writes `0.manifest.json`, and the library reads both).
+- A `segmentHashAlg` other than `GMAC`, a `method.iv` that is not empty, a payload that is not `streamable`, a `payload.protocol` other than `zip`.
+- Key access objects with a `sid`, several key access objects, and `ec-wrapped` or `hybrid-wrapped` types.
+- Legacy objects of several segments: O11's formula for the root signature was recomputed on an object of one segment only.
+- An `X-Rewrap-Additional-Context` header (otdfctl sends `{"obligations":{"fulfillableFQNs":null}}`, base64 encoded): the platform accepts requests without it.
