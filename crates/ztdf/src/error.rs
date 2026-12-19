@@ -124,8 +124,14 @@ impl core::error::Error for Unsupported {}
 impl fmt::Display for Integrity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::SegmentSizes => write!(f, "the segments' sizes do not add up to the payload"),
-            Self::SegmentHash { index } => write!(f, "the hash of segment {index} is not its tag"),
+            Self::SegmentSizes => write!(
+                f,
+                "the integrity information is wrong: the segments' sizes do not add up to the payload"
+            ),
+            Self::SegmentHash { index } => write!(
+                f,
+                "the signature of segment {index} is wrong: its hash is not the tag that ends the segment"
+            ),
             Self::PolicyBinding => write!(f, "the policy binding does not match the policy"),
             Self::RootSignature => write!(f, "the root signature does not match the segments"),
             Self::Segment { index } => write!(f, "segment {index} does not authenticate"),

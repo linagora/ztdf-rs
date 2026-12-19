@@ -46,6 +46,17 @@ The platform serves the rewrap at `/kas.AccessService/Rewrap`, at the root of it
 | K10 | A client-credentials token comes from `POST /auth/realms/opentdf/protocol/openid-connect/token` of Keycloak, with `grant_type=client_credentials`, and has the type `Bearer`. | curl |
 | K11 | The platform does not look at the key access object's `url`: an object whose `url` is `http://kas.invalid/kas` is rewrapped all the same, when the request reaches the platform. | `ci/interop/test.sh`, the case of an object whose KAS address is not served |
 
+## What the cross-SDK suite looks for in a refusal
+
+OpenTDF's cross-SDK suite ([opentdf/tests](https://github.com/opentdf/tests), `xtest/`, at commit 6a4c48b) judges a reader that must refuse an object by the words of its output. These facts were read in the suite's own tests, never in the SDKs they run. The library says these words in its refusals, and each is held by a row of `crates/ztdf/tests/refusals.rs`.
+
+| # | Fact | Read in |
+| --- | --- | --- |
+| S1 | After a tampered object, the suite reads the standard output and the standard error of the reader together. It looks, case-sensitively, for a word that names what was changed: `root` for the root signature, `signature` for a segment's hash, `segment` for the end of the payload, and nothing for a segment's encrypted size. A reader that does not declare the feature `better-messages-2024`, which this library does not, must also say one of `integrity`, `signature` or `bad request`, in any case. | `xtest/test_tdfs.py`, `assert_tamper_error` and the tamper tests |
+| S2 | A reader that declares `better-messages-2024` must say, in any case, `tamper` or `IntegrityError`, or `integrity check` too when the change is neither to the root signature nor to a segment's hash. This library does not declare it: its words are its own. | `xtest/test_tdfs.py`, `assert_tamper_error` |
+| S3 | An object whose manifest has no key access object must be refused as soon as it is loaded, before any call to a KAS, any integrity check and any assertion check, with a message that holds `no key access objects`, and no output file, or an empty one. The suite's object also carries an assertion: the missing key access objects come first. | `xtest/test_empty_key_access.py` |
+| S4 | A failure whose output holds one of `failed to connect to the platform`, `failed to authenticate`, `connection refused`, `econnrefused`, `fetch failed`, `getaddrinfo`, `no such host`, `unauthorized_client`, `invalid_client`, `connectexception` or `unknownhostexception`, in any case, counts as a broken environment and not as a refusal, and a refusal that prints nothing fails the test. | `xtest/test_root_signature.py`, `INFRA_FAILURE_MARKERS` and `decrypt_failure` |
+
 ## Not observed yet
 
 The library refuses what it has not seen on a real object, rather than guess. These are the cases where another tool may well write something else, and where the cross-SDK suite will tell:

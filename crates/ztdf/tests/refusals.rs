@@ -36,6 +36,8 @@ struct Row {
     name: &'static str,
     object: Vec<u8>,
     expect: Expect,
+    /// Words that the error's text must carry.
+    says: &'static [&'static str],
 }
 
 fn row(name: &'static str, object: Vec<u8>, expect: Expect) -> Row {
@@ -43,6 +45,18 @@ fn row(name: &'static str, object: Vec<u8>, expect: Expect) -> Row {
         name,
         object,
         expect,
+        says: &[],
+    }
+}
+
+impl Row {
+    /// The refusal must also carry these words, as written. OpenTDF's
+    /// cross-SDK suite looks for them in what a reader prints for a tampered
+    /// or malformed object (docs/interop-notes.md, S1 to S4), so a row that
+    /// says them keeps the wording from drifting away from what the suite reads.
+    fn says(mut self, words: &'static [&'static str]) -> Self {
+        self.says = words;
+        self
     }
 }
 
@@ -106,7 +120,8 @@ fn changed_objects() -> Vec<Row> {
                 integrity(manifest)["segments"][0]["hash"] = zeros(16);
             }),
             Expect::Integrity(Integrity::SegmentHash { index: 0 }),
-        ),
+        )
+        .says(&["signature"]),
         row(
             "the hash of the second segment is another value",
             edit("two-segments.tdf", |manifest, _| {
@@ -120,7 +135,8 @@ fn changed_objects() -> Vec<Row> {
                 *payload.last_mut().expect("a payload") ^= 1;
             }),
             Expect::Integrity(Integrity::SegmentHash { index: 0 }),
-        ),
+        )
+        .says(&["segment", "signature"]),
         row(
             "the ciphertext of a segment is changed",
             edit("hello.tdf", |_, payload| {
@@ -141,7 +157,8 @@ fn changed_objects() -> Vec<Row> {
                 integrity(manifest)["rootSignature"]["sig"] = zeros(32);
             }),
             Expect::Integrity(Integrity::RootSignature),
-        ),
+        )
+        .says(&["root", "signature"]),
         row(
             "the segments are listed in another order",
             edit("two-segments.tdf", |manifest, _| {
@@ -172,7 +189,16 @@ fn changed_objects() -> Vec<Row> {
                 integrity(manifest)["segments"][0]["segmentSize"] = Value::from(13);
             }),
             Expect::Integrity(Integrity::SegmentSizes),
-        ),
+        )
+        .says(&["integrity"]),
+        row(
+            "a segment's encrypted size is one byte short",
+            edit("hello.tdf", |manifest, _| {
+                integrity(manifest)["segments"][0]["encryptedSegmentSize"] = Value::from(39);
+            }),
+            Expect::Integrity(Integrity::SegmentSizes),
+        )
+        .says(&["integrity"]),
         row(
             "a segment that the payload does not have is listed",
             edit("two-segments.tdf", |manifest, _| {
@@ -313,7 +339,26 @@ fn damaged_manifests() -> Vec<Row> {
                 encryption(manifest)["keyAccess"] = Value::Array(Vec::new());
             }),
             Expect::Manifest,
-        ),
+        )
+        .says(&["no key access objects"]),
+        row(
+            // It is the malformed manifest that is reported, not the
+            // assertion, which this version could not read either.
+            "the manifest has no key access object, and an assertion",
+            edit("hello.tdf", |manifest, _| {
+                encryption(manifest)["keyAccess"] = Value::Array(Vec::new());
+                manifest["assertions"] = serde_json::json!([{
+                    "id": "classification",
+                    "type": "handling",
+                    "scope": "tdo",
+                    "appliesToState": "encrypted",
+                    "statement": {"format": "string", "schema": "urn:x", "value": "SECRET"},
+                    "binding": {"method": "jws", "signature": "a.b.c"},
+                }]);
+            }),
+            Expect::Manifest,
+        )
+        .says(&["no key access objects"]),
         row(
             "a segment's size is negative",
             edit("hello.tdf", |manifest, _| {
@@ -492,7 +537,17 @@ fn refuses_an_object_that_was_changed() {
                 "{}: refused as {error:?}, expected {:?}",
                 row.name, row.expect
             )),
-            Some(_) => {}
+            Some(error) => {
+                let text = error.to_string();
+                for word in row.says {
+                    if !text.contains(word) {
+                        wrong.push(format!(
+                            "{}: the refusal does not say {word:?}: {text}",
+                            row.name
+                        ));
+                    }
+                }
+            }
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));

@@ -162,19 +162,22 @@ impl Manifest {
     /// RSA-wrapped or is split, or a cipher or a layout other than the ones
     /// that OpenTDF's tools write.
     pub(crate) fn supported_key_access(&self) -> Result<&KeyAccess, Error> {
+        let info = &self.encryption_information;
+        // A manifest with no key access object names no KAS to get a key from,
+        // so no reader can use it, whatever else it carries: that is reported
+        // first, before the schema version or the assertions are looked at.
+        if info.key_access.is_empty() {
+            return Err(Error::Manifest(
+                "the manifest has no key access objects".into(),
+            ));
+        }
         if self.schema_version.as_deref() != Some("4.3.0") {
             return Err(Unsupported::SchemaVersion(self.schema_version.clone()).into());
         }
         if !self.assertions.is_empty() {
             return Err(Unsupported::Assertions.into());
         }
-        let info = &self.encryption_information;
         let key_access = match info.key_access.as_slice() {
-            [] => {
-                return Err(Error::Manifest(
-                    "the manifest has no key access object".into(),
-                ));
-            }
             [one] => one,
             _ => return Err(Unsupported::KeySplit.into()),
         };
