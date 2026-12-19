@@ -1,5 +1,7 @@
 //! A TDF object in memory.
 
+use core::fmt;
+
 use zeroize::Zeroizing;
 
 use crate::archive::Archive;
@@ -17,10 +19,20 @@ const MANIFEST_NAMES: [&str; 2] = ["0.manifest.json", "manifest.json"];
 const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
 
 /// A TDF object: a manifest and an encrypted payload.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Tdf {
     manifest: Manifest,
     payload: Vec<u8>,
+}
+
+impl fmt::Debug for Tdf {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The payload can be gigabytes: show its size, not its bytes.
+        f.debug_struct("Tdf")
+            .field("manifest", &self.manifest)
+            .field("payload", &format_args!("{} bytes", self.payload.len()))
+            .finish()
+    }
 }
 
 impl Tdf {
