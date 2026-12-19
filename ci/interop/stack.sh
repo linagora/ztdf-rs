@@ -4,7 +4,7 @@
 #
 #   stack.sh up     generate the KAS key if it is missing, start the stack and
 #                   wait until the platform answers
-#   stack.sh logs   follow the logs of the stack
+#   stack.sh logs   show the logs of the stack (stack.sh logs --follow to follow)
 #   stack.sh stop   stop the containers and keep their volumes
 #   stack.sh down   remove the containers, the network and the volumes
 #
@@ -47,7 +47,10 @@ case "${1:-}" in
     wait_for_platform
     echo "The platform is up on http://localhost:28080, Keycloak on http://localhost:28888/auth."
     ;;
-  logs) "${compose[@]}" logs --follow --no-color ;;
+  logs)
+    shift
+    "${compose[@]}" logs --no-color "$@"
+    ;;
   stop) "${compose[@]}" stop ;;
   down) "${compose[@]}" down --volumes ;;
   *)

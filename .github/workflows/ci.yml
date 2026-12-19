@@ -30,6 +30,24 @@ jobs:
           rustup toolchain install "$version" --profile minimal && rustup default "$version"
       - run: cargo test --workspace --locked
 
+  interop:
+    name: Interoperability with OpenTDF
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the stable toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Start a local OpenTDF platform
+        run: ci/interop/stack.sh up
+      - name: Decrypt objects that OpenTDF's tool wrote
+        run: ci/interop/test.sh
+      - name: Show the platform's logs
+        if: failure()
+        run: ci/interop/stack.sh logs --tail 200
+      - name: Stop the platform
+        if: always()
+        run: ci/interop/stack.sh down
+
   dco:
     name: Developer Certificate of Origin
     if: github.event_name == 'pull_request'
