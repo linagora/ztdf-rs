@@ -7,6 +7,8 @@
 
 use serde::Deserialize;
 
+use crate::{Error, Unsupported};
+
 /// The manifest of a TDF object.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -152,4 +154,73 @@ pub struct Segment {
     pub segment_size: Option<u64>,
     /// The size of the encrypted segment, when it is not the default.
     pub encrypted_segment_size: Option<u64>,
+}
+
+impl Manifest {
+    /// The one key access object of an object that this version can decrypt, or
+    /// why it cannot: an older or newer schema, assertions, a key that is not
+    /// RSA-wrapped or is split, or a cipher or a layout other than the ones
+    /// that OpenTDF's tools write.
+    pub(crate) fn supported_key_access(&self) -> Result<&KeyAccess, Error> {
+        if self.schema_version.as_deref() != Some("4.3.0") {
+            return Err(Unsupported::SchemaVersion(self.schema_version.clone()).into());
+        }
+        if !self.assertions.is_empty() {
+            return Err(Unsupported::Assertions.into());
+        }
+        let info = &self.encryption_information;
+        let key_access = match info.key_access.as_slice() {
+            [] => {
+                return Err(Error::Manifest(
+                    "the manifest has no key access object".into(),
+                ));
+            }
+            [one] => one,
+            _ => return Err(Unsupported::KeySplit.into()),
+        };
+        if key_access.kind != "wrapped" {
+            return Err(Unsupported::KeyAccessType(key_access.kind.clone()).into());
+        }
+
+        let method = &info.method;
+        let integrity = &info.integrity_information;
+        expect("payload.type", &self.payload.kind, "reference")?;
+        expect("payload.protocol", &self.payload.protocol, "zip")?;
+        expect(
+            "payload.isEncrypted",
+            &self.payload.is_encrypted.to_string(),
+            "true",
+        )?;
+        expect("encryptionInformation.type", &info.kind, "split")?;
+        expect("keyAccess.protocol", &key_access.protocol, "kas")?;
+        expect("policyBinding.alg", &key_access.policy_binding.alg, "HS256")?;
+        expect("method.algorithm", &method.algorithm, "AES-256-GCM")?;
+        expect(
+            "method.isStreamable",
+            &method.is_streamable.to_string(),
+            "true",
+        )?;
+        expect("method.iv", &method.iv, "")?;
+        expect(
+            "integrityInformation.segmentHashAlg",
+            &integrity.segment_hash_alg,
+            "GMAC",
+        )?;
+        expect("rootSignature.alg", &integrity.root_signature.alg, "HS256")?;
+        Ok(key_access)
+    }
+}
+
+/// `Ok` if the manifest's `field` holds `wanted`, and the unsupported value
+/// otherwise.
+fn expect(field: &'static str, found: &str, wanted: &str) -> Result<(), Error> {
+    if found == wanted {
+        Ok(())
+    } else {
+        Err(Unsupported::Value {
+            field,
+            found: found.into(),
+        }
+        .into())
+    }
 }

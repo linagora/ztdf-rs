@@ -16,6 +16,7 @@
 //! released unless the object's checks all pass.
 
 mod archive;
+mod crypto;
 mod error;
 mod kas;
 mod manifest;

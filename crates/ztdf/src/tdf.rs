@@ -1,9 +1,12 @@
 //! A TDF object in memory.
 
+use zeroize::Zeroizing;
+
 use crate::archive::Archive;
-use crate::manifest::Manifest;
+use crate::crypto::{decode_base64, equal, hex, hmac_sha256};
+use crate::manifest::{KeyAccess, Manifest};
 use crate::payload;
-use crate::{Error, KeyAccessClient, UnwrapRequest};
+use crate::{Error, Integrity, KasError, KeyAccessClient, UnwrapRequest};
 
 /// The names a TDF archive gives its manifest. OpenTDF's tools write the
 /// first one; the specification names the second.
@@ -49,10 +52,13 @@ impl Tdf {
     /// not release the key, or a check on the object failed.
     pub async fn decrypt<C: KeyAccessClient>(&self, kas: &C) -> Result<Vec<u8>, Error> {
         let info = &self.manifest.encryption_information;
-        let key_access = info
-            .key_access
-            .first()
-            .ok_or_else(|| Error::Manifest("the manifest has no key access object".into()))?;
+        let key_access = self.manifest.supported_key_access()?;
+
+        // What the object can tell without its key comes first: a damaged
+        // object never reaches the KAS.
+        let spans = payload::spans(&info.integrity_information, self.payload.len())?;
+        let hashes = payload::checked_hashes(&info.integrity_information, &self.payload, &spans)?;
+
         let key = kas
             .unwrap(UnwrapRequest {
                 key_access,
@@ -60,8 +66,28 @@ impl Tdf {
             })
             .await
             .map_err(Error::Kas)?;
+        let key = Zeroizing::new(<[u8; 32]>::try_from(key.as_bytes()).map_err(|_| {
+            KasError::protocol(format!(
+                "the KAS released a key of {} bytes, not 32",
+                key.as_bytes().len()
+            ))
+        })?);
 
-        let spans = payload::spans(&info.integrity_information, self.payload.len())?;
-        Ok(payload::decrypt(key.as_bytes(), &self.payload, &spans)?)
+        check_policy_binding(&key, key_access, &info.policy)?;
+        payload::check_root_signature(&key, &info.integrity_information, &hashes)?;
+
+        Ok(payload::decrypt(&key, &self.payload, &spans)?)
+    }
+}
+
+/// Checks that `key` authenticates `policy`: the binding is the hexadecimal
+/// digits of the HMAC of the policy string, keyed with the key, in base64.
+fn check_policy_binding(key: &[u8; 32], key_access: &KeyAccess, policy: &str) -> Result<(), Error> {
+    let binding = decode_base64("the policy binding", &key_access.policy_binding.hash)?;
+    let expected = hex(&hmac_sha256(key, policy.as_bytes()));
+    if equal(&binding, expected.as_bytes()) {
+        Ok(())
+    } else {
+        Err(Integrity::PolicyBinding.into())
     }
 }
