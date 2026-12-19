@@ -1,0 +1,57 @@
+# Configuration of the platform in the interoperability stack (compose.yaml).
+# Its KAS holds the RSA key that ci/interop/stack.sh writes to state/keys.
+logger:
+  level: debug
+  type: text
+  output: stderr
+db:
+  host: postgres
+  port: 5432
+  user: postgres
+  password: interop-db
+  database: opentdf
+  sslmode: disable
+services:
+  kas:
+    registered_kas_uri: http://localhost:28080
+    key_management: false
+    keyring:
+      - kid: r1
+        alg: rsa:2048
+      - kid: r1
+        alg: rsa:2048
+        legacy: true
+  entityresolution:
+    log_level: info
+    url: http://localhost:28888/auth
+    clientid: tdf-entity-resolution
+    clientsecret: interop-secret
+    realm: opentdf
+    legacykeycloak: true
+    inferid:
+      from:
+        email: true
+        username: true
+server:
+  public_hostname: localhost
+  tls:
+    enabled: false
+  auth:
+    enabled: true
+    dpop:
+      enforce: false
+    audience: http://localhost:28080
+    issuer: http://localhost:28888/auth/realms/opentdf
+    policy:
+      extension: |
+        g, opentdf-admin, role:admin
+        g, opentdf-standard, role:standard
+  cryptoProvider:
+    type: standard
+    standard:
+      keys:
+        - kid: r1
+          alg: rsa:2048
+          private: /keys/kas-private.pem
+          cert: /keys/kas-cert.pem
+  port: 28080
