@@ -7,6 +7,7 @@
 
 use serde::Deserialize;
 
+use crate::assertion::is_system_metadata;
 use crate::{Error, Unsupported};
 
 /// The manifest of a TDF object.
@@ -22,7 +23,10 @@ pub struct Manifest {
     /// How the payload was encrypted, and where its key is.
     pub encryption_information: EncryptionInformation,
     /// Signed statements about the object. Opaque for now: objects that carry
-    /// any are refused.
+    /// any are refused, apart from the system metadata that the Java SDK adds
+    /// to every object it writes. Its statement says nothing that the object's
+    /// use depends on, and is not read; its binding is verified when the
+    /// object is decrypted.
     #[serde(default)]
     pub assertions: Vec<serde_json::Value>,
 }
@@ -109,7 +113,10 @@ pub struct PolicyBinding {
 pub struct Method {
     /// The algorithm: `AES-256-GCM`.
     pub algorithm: String,
-    /// The initialisation vector, in base64. Empty: each segment carries its own.
+    /// The initialisation vector, in base64. Each segment carries its own, so
+    /// this one is of no use: it is empty in the objects of otdfctl, absent in
+    /// those of the Java SDK, and not the IV of any segment in those of the
+    /// JavaScript SDK. It is not read.
     #[serde(default)]
     pub iv: String,
     /// Whether the payload is made of segments that can be read one by one.
@@ -162,19 +169,22 @@ impl Manifest {
     /// RSA-wrapped or is split, or a cipher or a layout other than the ones
     /// that OpenTDF's tools write.
     pub(crate) fn supported_key_access(&self) -> Result<&KeyAccess, Error> {
+        let info = &self.encryption_information;
+        // A manifest with no key access object names no KAS to get a key from,
+        // so no reader can use it, whatever else it carries: that is reported
+        // first, before the schema version or the assertions are looked at.
+        if info.key_access.is_empty() {
+            return Err(Error::Manifest(
+                "the manifest has no key access objects".into(),
+            ));
+        }
         if self.schema_version.as_deref() != Some("4.3.0") {
             return Err(Unsupported::SchemaVersion(self.schema_version.clone()).into());
         }
-        if !self.assertions.is_empty() {
+        if !self.assertions.iter().all(is_system_metadata) {
             return Err(Unsupported::Assertions.into());
         }
-        let info = &self.encryption_information;
         let key_access = match info.key_access.as_slice() {
-            [] => {
-                return Err(Error::Manifest(
-                    "the manifest has no key access object".into(),
-                ));
-            }
             [one] => one,
             _ => return Err(Unsupported::KeySplit.into()),
         };
@@ -200,7 +210,6 @@ impl Manifest {
             &method.is_streamable.to_string(),
             "true",
         )?;
-        expect("method.iv", &method.iv, "")?;
         expect(
             "integrityInformation.segmentHashAlg",
             &integrity.segment_hash_alg,

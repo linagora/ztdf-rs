@@ -39,7 +39,9 @@ pub enum Unsupported {
     /// More than one key access object: keys split across KAS, or alternative
     /// KAS.
     KeySplit,
-    /// The object carries assertions.
+    /// The object carries assertions, other than the system metadata that the
+    /// Java SDK adds to every object, whose binding is verified and whose
+    /// statement is not read.
     Assertions,
     /// A value of a field that names an algorithm or a layout, other than the
     /// one this version reads.
@@ -72,6 +74,13 @@ pub enum Integrity {
     Segment {
         /// The position of the segment, from 0.
         index: usize,
+    },
+    /// The binding of an assertion does not hold: the assertion was changed
+    /// after it was bound, or was bound to another object, or its binding is
+    /// not the signature under the payload key that this version verifies.
+    AssertionBinding {
+        /// The identifier of the assertion, as the manifest has it.
+        id: String,
     },
 }
 
@@ -124,11 +133,21 @@ impl core::error::Error for Unsupported {}
 impl fmt::Display for Integrity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::SegmentSizes => write!(f, "the segments' sizes do not add up to the payload"),
-            Self::SegmentHash { index } => write!(f, "the hash of segment {index} is not its tag"),
+            Self::SegmentSizes => write!(
+                f,
+                "the integrity information is wrong: the segments' sizes do not add up to the payload"
+            ),
+            Self::SegmentHash { index } => write!(
+                f,
+                "the signature of segment {index} is wrong: its hash is not the tag that ends the segment"
+            ),
             Self::PolicyBinding => write!(f, "the policy binding does not match the policy"),
             Self::RootSignature => write!(f, "the root signature does not match the segments"),
             Self::Segment { index } => write!(f, "segment {index} does not authenticate"),
+            Self::AssertionBinding { id } => write!(
+                f,
+                "the binding of the assertion {id:?} does not hold: it was changed, or bound to another object"
+            ),
         }
     }
 }

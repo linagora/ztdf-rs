@@ -1,0 +1,94 @@
+# A local OpenTDF platform for OpenTDF's cross-SDK suite: PostgreSQL, Keycloak
+# (the identity provider that issues client-credentials tokens) and the
+# platform itself, whose KAS holds the keys that ci/xtest/stack.sh generates.
+#
+# The images are pinned by digest in ci/xtest/pins.env, and are the same as the
+# ones of ci/interop/compose.yaml. The platform shares Keycloak's network
+# namespace, so that the issuer URL in the tokens,
+# http://localhost:${XTEST_KEYCLOAK_PORT}/auth/realms/opentdf, is reachable
+# from the platform exactly as it is from the host.
+#
+# Run it through ci/xtest/stack.sh, which also prepares the keys and the
+# configuration. This project, ztdf-xtest, shares no name, container, volume or
+# network with any other.
+name: ztdf-xtest
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:?pins.env is not loaded}
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: xtest-db
+      POSTGRES_DB: opentdf
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d opentdf"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  keycloak:
+    image: ${KEYCLOAK_IMAGE:?pins.env is not loaded}
+    command: ["start-dev"]
+    environment:
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_PORT: "${XTEST_KEYCLOAK_PORT:?run it through ci/xtest/stack.sh}"
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HOSTNAME_STRICT: "false"
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: xtest-admin
+      # Keycloak's JVM crashes on some Apple Silicon chips unless this is set:
+      #   export JAVA_OPTS_APPEND=-XX:UseSVE=0
+      JAVA_OPTS_APPEND: "${JAVA_OPTS_APPEND:-}"
+    # The platform runs in this container's network namespace, so its port is
+    # published here.
+    ports:
+      - "127.0.0.1:${XTEST_KEYCLOAK_PORT}:${XTEST_KEYCLOAK_PORT}"
+      - "127.0.0.1:${XTEST_PLATFORM_PORT:?run it through ci/xtest/stack.sh}:${XTEST_PLATFORM_PORT}"
+    healthcheck:
+      # The image has no curl: speak HTTP through bash.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/${XTEST_KEYCLOAK_PORT}
+          && printf 'GET /auth/realms/master HTTP/1.0\r\nHost: localhost:${XTEST_KEYCLOAK_PORT}\r\n\r\n' >&3
+          && read -r status <&3
+          && [[ "$$status" == *" 200 "* ]]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  # Creates the realm, the roles and the clients of keycloak-data.yaml.
+  provision:
+    image: &platform ${PLATFORM_IMAGE:?pins.env is not loaded}
+    network_mode: "service:keycloak"
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    command:
+      - provision
+      - keycloak
+      - --endpoint=http://localhost:${XTEST_KEYCLOAK_PORT}/auth
+      - --file=/config/keycloak-data.yaml
+      - --username=admin
+      - --password=xtest-admin
+    volumes:
+      - ${XTEST_STATE:?run it through ci/xtest/stack.sh}/keycloak-data.yaml:/config/keycloak-data.yaml:ro
+    restart: "no"
+
+  platform:
+    image: *platform
+    network_mode: "service:keycloak"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      provision:
+        condition: service_completed_successfully
+    command: ["start", "--config-file=/config/opentdf.yaml"]
+    volumes:
+      - ${XTEST_STATE}/opentdf.yaml:/config/opentdf.yaml:ro
+      - ${XTEST_STATE}/keys:/keys:ro
+    restart: "no"

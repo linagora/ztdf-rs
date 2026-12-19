@@ -1,0 +1,23 @@
+# What the library leaves out of OpenTDF's cross-SDK suite, and why. Two kinds of
+# line, each with its reason after a bar:
+#
+#   deselect TEST | WHY   a test that the run does not take: no feature that the
+#                         library could decline keeps it from running for it.
+#                         TEST is the start of a pytest node id.
+#   feature NAME | WHY    a feature that the library does not declare
+#                         (features.txt): the tests that need it skip, and say
+#                         so, and ci/xtest/check-report.py lists them with this
+#                         reason.
+#
+# docs/cross-sdk-suite.md explains how to add one, and when to declare a feature
+# instead.
+
+deselect test_tdfs.py::test_tdf_spec_target_422 | TDF 4.2.2 objects hex-encode their signatures and are out of scope: the library reads 4.3.0 and refuses the older schema (docs/interop-notes.md, O11). The test has no guard on the decrypting side, so it is left out here.
+feature assertions | The library does not read assertions: it refuses every object that carries one, except the system metadata that the Java SDK adds to all its objects. It verifies the binding of that one, which is signed with the payload key, and reads no statement (docs/interop-notes.md, O12, O13 and O17). Reading the others is a feature to come.
+feature assertion_verification | As assertions: the library has no option for the keys that verify the bindings of assertions, and verifies no binding but the system metadata's, under the payload key.
+feature assertion_selected_key_only | As assertions: it needs the verification of a binding by the key that the reader selects.
+feature multikao, duplicate KAOs | The library refuses an object that has several key access objects, whether they split the key or are alternatives for one share. Several key access objects belong to a later step.
+feature kasallowlist, an allowlist for kases | `test_tdf_with_malicious_kao` expects a refusal for an object whose KAS address is not on a list that the caller gives. The library has no such list, and none of the need for one: it never contacts the KAS address that an object keeps. The key request goes to the endpoint that the caller gives, whatever the object says (docs/interop-notes.md, K1 and K11), so a hostile address in an object is not followed. The feature stays undeclared, and the test skips.
+feature partial_decrypt | The library decrypts a whole object in memory: it has no ranged reads yet.
+feature http_range_source | As partial_decrypt: the command line reads a file, not an address with ranges.
+feature better-messages-2024 | The words of its refusals are its own. The suite asks, of a reader that declares this feature, for `tamper` or `IntegrityError` (docs/interop-notes.md, S2); the refusals say what they found, with the words that S1 lists.

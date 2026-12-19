@@ -5,6 +5,7 @@ use core::fmt;
 use zeroize::Zeroizing;
 
 use crate::archive::Archive;
+use crate::assertion;
 use crate::crypto::{decode_base64, equal, hex, hmac_sha256};
 use crate::manifest::{KeyAccess, Manifest};
 use crate::payload;
@@ -87,6 +88,7 @@ impl Tdf {
 
         check_policy_binding(&key, key_access, &info.policy)?;
         payload::check_root_signature(&key, &info.integrity_information, &hashes)?;
+        assertion::verify_bindings(&key, &self.manifest.assertions, &hashes)?;
 
         Ok(payload::decrypt(&key, &self.payload, &spans)?)
     }

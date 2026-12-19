@@ -1,8 +1,8 @@
 # Test objects
 
-The `.tdf` files are objects that OpenTDF's command line tool, otdfctl 0.39.0, wrote against the local platform of `ci/interop`. `ci/interop/make-fixtures.sh` writes them again.
+The `.tdf` files are objects that OpenTDF's command line tool, otdfctl 0.39.0, wrote against the local platform of `ci/interop`. `ci/interop/make-fixtures.sh` writes them again. Two of them, `java-sdk.tdf` and `js-sdk.tdf`, are written by other OpenTDF SDKs against the platform of `ci/xtest`, and `ci/xtest/make-fixtures.sh` writes those again. Nothing here is copied from the files that OpenTDF's test suite keeps.
 
-Next to each object is its content key, `<name>.key`: the hexadecimal digits of the 32 bytes that its payload is encrypted with. `ci/interop/content-key.sh` unwraps it with the platform's KAS key, which stays in `ci/interop/state` and is never committed. The tests' stand-ins for the KAS answer with these keys, as a KAS does once it has checked the policy binding, and the one that speaks HTTP wraps the key for the client's public key. The keys protect nothing but these objects.
+Next to each object is its content key, `<name>.key`: the hexadecimal digits of the 32 bytes that its payload is encrypted with. `ci/interop/content-key.sh` unwraps it with the platform's KAS key, which stays in the state directory of the stack (`ci/interop/state`, `ci/xtest/state`) and is never committed. The tests' stand-ins for the KAS answer with these keys, as a KAS does once it has checked the policy binding, and the one that speaks HTTP wraps the key for the client's public key. The keys protect nothing but these objects.
 
 | Object | Plaintext | What it is |
 | --- | --- | --- |
@@ -11,3 +11,5 @@ Next to each object is its content key, `<name>.key`: the hexadecimal digits of 
 | `two-segments.tdf` | the line `ztdf fixture line`, repeated, cut at 2 MiB plus one byte | Two segments: a full one, and one of a single byte. |
 | `legacy-4.2.2.tdf` | as `hello.tdf` | Written with `--target-mode 4.2.2`: no schema version, hex-encoded signatures. |
 | `with-assertion.tdf` | as `hello.tdf` | Written with an assertion. |
+| `java-sdk.tdf` | as `hello.tdf` | Written by the Java SDK 0.20.1: its system metadata assertion, no IV in the method, and an archive of data descriptors (docs/interop-notes.md, O13). |
+| `js-sdk.tdf` | as `hello.tdf` | Written by the JavaScript SDK 0.24.0: an IV in the method that is the IV of no segment, and an archive of data descriptors (docs/interop-notes.md, O14 and O16). |

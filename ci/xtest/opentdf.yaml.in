@@ -1,0 +1,78 @@
+# Configuration of the platform in the cross-SDK suite's stack (compose.yaml),
+# which ci/xtest/stack.sh renders into the state directory: it fills in the
+# @NAME@ placeholders.
+#
+# Its KAS holds the keys that stack.sh writes to the state's keys directory:
+# kas-private.pem and kas-cert.pem (RSA, kid r1), kas-ec-private.pem and
+# kas-ec-cert.pem (EC, kid e1). The suite reads the certificates and the RSA
+# private key from there (PLATFORM_DIR) to register the KAS and to make its key
+# the platform's base key. The root key wraps the keys that the platform
+# manages: the same key goes to the suite as OT_ROOT_KEY.
+logger:
+  level: debug
+  type: text
+  output: stderr
+db:
+  host: postgres
+  port: 5432
+  user: postgres
+  password: xtest-db
+  database: opentdf
+  sslmode: disable
+services:
+  kas:
+    registered_kas_uri: http://localhost:@PLATFORM_PORT@/kas
+    key_management: true
+    root_key: @ROOT_KEY@
+    preview:
+      ec_tdf_enabled: true
+      key_management: true
+    keyring:
+      - kid: r1
+        alg: rsa:2048
+      - kid: r1
+        alg: rsa:2048
+        legacy: true
+      - kid: e1
+        alg: ec:secp256r1
+      - kid: e1
+        alg: ec:secp256r1
+        legacy: true
+  entityresolution:
+    log_level: info
+    url: http://localhost:@KEYCLOAK_PORT@/auth
+    clientid: tdf-entity-resolution
+    clientsecret: secret
+    realm: opentdf
+    legacykeycloak: true
+    inferid:
+      from:
+        email: true
+        username: true
+server:
+  public_hostname: localhost
+  tls:
+    enabled: false
+  auth:
+    enabled: true
+    dpop:
+      enforce: false
+    audience: http://localhost:@PLATFORM_PORT@
+    issuer: http://localhost:@KEYCLOAK_PORT@/auth/realms/opentdf
+    policy:
+      extension: |
+        g, opentdf-admin, role:admin
+        g, opentdf-standard, role:standard
+  cryptoProvider:
+    type: standard
+    standard:
+      keys:
+        - kid: r1
+          alg: rsa:2048
+          private: /keys/kas-private.pem
+          cert: /keys/kas-cert.pem
+        - kid: e1
+          alg: ec:secp256r1
+          private: /keys/kas-ec-private.pem
+          cert: /keys/kas-ec-cert.pem
+  port: @PLATFORM_PORT@

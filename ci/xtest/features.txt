@@ -1,0 +1,14 @@
+# The features that the library declares to OpenTDF's cross-SDK suite, as a
+# decrypting SDK: `cli.sh supports FEATURE` answers yes for the ones listed
+# here, and no for every other.
+#
+# A feature is declared only when the tests that show it pass: the third column
+# names them, and how many of them must have passed, in the report of a run
+# (ci/xtest/check-report.py reads this file). Declare one by adding a line, once
+# its tests pass; docs/cross-sdk-suite.md lists what is not declared, and why.
+#
+# FEATURE | TESTS THAT SHOW IT (the start of a pytest node id) | PASSED AT LEAST
+hexless | test_tdfs.py::test_tdf_spec_target_430 | 3
+chunky | test_tdfs.py::test_chunky_roundtrip | 3
+reject_empty_key_access | test_empty_key_access.py::test_empty_key_access_is_refused | 2
+zip64-offset-bounds | test_zip_conformance.py::test_malformed_zip_never_yields_wrong_plaintext~locator_offset_int64, test_zip_conformance.py::test_malformed_zip_never_yields_wrong_plaintext~directory_offset_int64 | 2

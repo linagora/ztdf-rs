@@ -17,16 +17,17 @@ Contributions are accepted under the Apache License 2.0, the project's licence, 
 
 The library is written from the public specification and protocol definitions of ZTDF and OpenTDF. Do not copy, translate or adapt code from OpenTDF's SDKs, whose licence grants no patent rights. Tests may run those SDKs to check interoperability.
 
-- Read the specification ([opentdf/spec](https://github.com/opentdf/spec)), the protocol definitions (the platform's `.proto` and OpenAPI files), OpenTDF's documentation and its cross-SDK test suite ([opentdf/tests](https://github.com/opentdf/tests)). Do not read the source code of OpenTDF's SDKs (Go, Java, JavaScript), nor of other implementations of the format, such as the `opentdf-rs` crate.
+- Read the specification ([opentdf/spec](https://github.com/opentdf/spec)), the protocol definitions (the platform's `.proto` and OpenAPI files), OpenTDF's documentation and its cross-SDK test suite ([opentdf/tests](https://github.com/opentdf/tests)). Do not read the source code of OpenTDF's SDKs (Go, Java, JavaScript), nor of other implementations of the format, such as the `opentdf-rs` crate. The suite's golden files and its SDK shims are test data and scripts: run them, and patch the suite as `ci/xtest/patches` does, but copy nothing of them into this repository.
 - What the specification leaves open, or states differently from the objects, is settled by observation: objects that `otdfctl` writes, and the answers of a platform, read with code of your own. Record each fact with how it was observed in [docs/interop-notes.md](docs/interop-notes.md).
-- Test objects are written by `ci/interop/make-fixtures.sh`, with the content key of each next to it: the KAS's own key stays in an ignored folder and never enters the repository. Never copy the golden files of OpenTDF's test suite.
+- Test objects are written by `ci/interop/make-fixtures.sh`, with the content key of each next to it: the KAS's own key stays in an ignored folder and never enters the repository. Never copy the golden files of OpenTDF's test suite: the objects that the Java and JavaScript SDKs write are written by `ci/xtest/make-fixtures.sh`.
 
 ## Changes
 
 - Write the test first, at the seam where the behaviour shows, and no test elsewhere:
   1. The command line tool, end to end, against a real local OpenTDF platform: `ci/interop/test.sh`, which CI runs.
   2. `Tdf::decrypt` in process, with a stand-in for the KAS (`KeyAccessClient`, then `HttpTransport`) and objects that `otdfctl` wrote: `crates/ztdf/tests/decrypt.rs` and `opentdf.rs`.
-  3. The refusals of changed objects, as a table of changes: `crates/ztdf/tests/refusals.rs`. A new check adds a row that only that check can make pass.
+  3. The refusals of changed objects, as a table of changes: `crates/ztdf/tests/refusals.rs`. A new check adds a row that only that check can make pass. A row can also say the words that the refusal must carry, which OpenTDF's cross-SDK suite reads (docs/interop-notes.md, S1 to S5).
+  4. What other OpenTDF SDKs write and read, by OpenTDF's own cross-SDK test suite with the library plugged in as an SDK, which CI runs: `ci/xtest`, described in [docs/cross-sdk-suite.md](docs/cross-sdk-suite.md). A feature that the library declares to the suite is declared only when its tests pass, and the job's own scripts are tested offline: `ci/xtest/test-offline.sh`.
 
   Known-answer vectors for cryptography come with their source.
 - Before you push, run:
@@ -35,6 +36,7 @@ The library is written from the public specification and protocol definitions of
   cargo fmt --all --check
   cargo clippy --workspace --all-targets -- -D warnings
   cargo test --workspace
+  ci/xtest/test-offline.sh
   ci/interop/stack.sh up && ci/interop/test.sh   # needs Docker
   ```
 
