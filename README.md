@@ -2,7 +2,7 @@
 
 A Rust implementation of the client side of the Zero Trust Data Format (ZTDF), compiled to WebAssembly for browsers and Node.js, with a command line tool. The objects it writes open with OpenTDF's SDKs, and the objects they write open with it.
 
-**Status:** the first feature works. The command line tool decrypts the TDF 4.3.0 objects that OpenTDF's `otdfctl` writes, through the KAS of an OpenTDF platform. Writing objects, the other key types and the WebAssembly package are still to come. Nothing is published yet.
+**Status:** the first feature works. The command line tool decrypts the TDF 4.3.0 objects that OpenTDF's SDKs write, through the KAS of an OpenTDF platform: CI runs OpenTDF's cross-SDK test suite with the library as one more SDK, against the Go, Java and JavaScript SDKs ([docs/cross-sdk-suite.md](docs/cross-sdk-suite.md)). Writing objects, the other key types and the WebAssembly package are still to come. Nothing is published yet.
 
 ## Goals
 
@@ -34,7 +34,7 @@ ztdf decrypt document.pdf.tdf --kas-endpoint https://platform.example.com --outp
 - The token comes from the environment variable that `--token-env` names (`ZTDF_TOKEN` by default), never from the command line. It is sent over `https://`, or over plain `http://` to `localhost`, `127.0.0.1` or `::1`, where a test stack or a local relay listens. The tool refuses any other `http://` endpoint, naming its host, before it sends anything.
 - Decryption is all or nothing. The policy binding, the hash of every segment and the root signature are checked before any plaintext is released, and no file is written for an object that fails a check.
 
-What it reads so far: TDF 4.3.0 objects with one RSA-wrapped key access object, as `otdfctl` 0.39.0 writes them. It refuses, with a reason of its own, objects of an older schema, EC-wrapped and hybrid keys, split keys, assertions, and other ciphers or layouts. [docs/interop-notes.md](docs/interop-notes.md) records what was observed on real objects, and how.
+What it reads so far: TDF 4.3.0 objects with one RSA-wrapped key access object, as `otdfctl` 0.39.0 and the Java and JavaScript SDKs write them. It refuses, with a reason of its own, objects of an older schema, EC-wrapped and hybrid keys, split keys, assertions (apart from the system metadata that the Java SDK adds to its objects, whose binding it verifies), and other ciphers or layouts. [docs/interop-notes.md](docs/interop-notes.md) records what was observed on real objects, and how.
 
 ## Building and testing
 
@@ -51,6 +51,12 @@ The interoperability test runs the tool against a real OpenTDF platform, with ob
 ci/interop/stack.sh up    # the platform, Keycloak and PostgreSQL, on ports 28080 and 28888
 ci/interop/test.sh
 ci/interop/stack.sh down
+```
+
+The cross-SDK suite job has offline tests, which need neither Docker nor a network, and which CI runs on every push; running the suite itself is described in [docs/cross-sdk-suite.md](docs/cross-sdk-suite.md):
+
+```sh
+ci/xtest/test-offline.sh
 ```
 
 ## Contributing
