@@ -1,0 +1,34 @@
+Plugs the ztdf library into OpenTDF's cross-SDK suite as one more SDK: the
+suite names the SDKs it knows in a type, and holds a table of the diagnostics
+that each of them gives for a ZIP container it rejects.
+
+The patch applies to the commit that ci/xtest/pins.env pins, with
+`git apply --check`. docs/cross-sdk-suite.md says what to do when it no longer
+applies, after a move of that commit.
+
+diff --git a/xtest/tdfs.py b/xtest/tdfs.py
+index 03b5a7c..5be4a0d 100644
+--- a/xtest/tdfs.py
++++ b/xtest/tdfs.py
+@@ -121,7 +121,7 @@ def _kas_supports_algorithm(algorithm: str) -> bool:
+         return False
+ 
+ 
+-sdk_type = Literal["go", "java", "js"]
++sdk_type = Literal["go", "java", "js", "ztdf"]
+ 
+ 
+ def is_sdk_type(val: str) -> TypeIs[sdk_type]:
+diff --git a/xtest/test_zip_conformance.py b/xtest/test_zip_conformance.py
+index 3d750bd..320b47e 100644
+--- a/xtest/test_zip_conformance.py
++++ b/xtest/test_zip_conformance.py
+@@ -279,6 +279,8 @@ _ZIP_REJECTIONS = {
+         r"Value exceeds MAX_SAFE_INTEGER",
+         re.IGNORECASE,
+     ),
++    # ztdf, the Rust library: the diagnostic of a container it cannot read.
++    "ztdf": re.compile(r"not a TDF archive:"),
+ }
+ 
+ 
