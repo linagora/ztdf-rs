@@ -17,16 +17,28 @@ Contributions are accepted under the Apache License 2.0, the project's licence, 
 
 The library is written from the public specification and protocol definitions of ZTDF and OpenTDF. Do not copy, translate or adapt code from OpenTDF's SDKs, whose licence grants no patent rights. Tests may run those SDKs to check interoperability.
 
+- Read the specification ([opentdf/spec](https://github.com/opentdf/spec)), the protocol definitions (the platform's `.proto` and OpenAPI files), OpenTDF's documentation and its cross-SDK test suite ([opentdf/tests](https://github.com/opentdf/tests)). Do not read the source code of OpenTDF's SDKs (Go, Java, JavaScript), nor of other implementations of the format, such as the `opentdf-rs` crate.
+- What the specification leaves open, or states differently from the objects, is settled by observation: objects that `otdfctl` writes, and the answers of a platform, read with code of your own. Record each fact with how it was observed in [docs/interop-notes.md](docs/interop-notes.md).
+- Test objects are written by `ci/interop/make-fixtures.sh`, with the content key of each next to it: the KAS's own key stays in an ignored folder and never enters the repository. Never copy the golden files of OpenTDF's test suite.
+
 ## Changes
 
-- Write tests with each change: unit and property tests in Rust, and known-answer vectors for cryptography, with their source.
+- Write the test first, at the seam where the behaviour shows, and no test elsewhere:
+  1. The command line tool, end to end, against a real local OpenTDF platform: `ci/interop/test.sh`, which CI runs.
+  2. `Tdf::decrypt` in process, with a stand-in for the KAS (`KeyAccessClient`, then `HttpTransport`) and objects that `otdfctl` wrote: `crates/ztdf/tests/decrypt.rs` and `opentdf.rs`.
+  3. The refusals of changed objects, as a table of changes: `crates/ztdf/tests/refusals.rs`. A new check adds a row that only that check can make pass.
+
+  Known-answer vectors for cryptography come with their source.
 - Before you push, run:
 
   ```sh
   cargo fmt --all --check
   cargo clippy --workspace --all-targets -- -D warnings
   cargo test --workspace
+  ci/interop/stack.sh up && ci/interop/test.sh   # needs Docker
   ```
+
+  The images of the interoperability stack are pinned by digest, and `otdfctl` by version and checksum: change a pin deliberately, and say so in the commit.
 
 - The workspace forbids `unsafe` code.
 - Depend only on maintained crates under licences compatible with the Apache License 2.0, such as MIT, BSD, ISC or Apache-2.0, and name each new one in the pull request. Cryptography comes from pure Rust implementations, without OpenSSL, so that the code runs in WebAssembly.

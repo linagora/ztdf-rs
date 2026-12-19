@@ -1,14 +1,19 @@
 [workspace]
 resolver = "3"
-members = ["crates/ztdf"]
+members = ["crates/ztdf", "crates/ztdf-cli"]
 
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.87"
 license = "Apache-2.0"
 repository = "https://github.com/linagora/ztdf-rs"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+
+# Cryptography is far too slow unoptimised, RSA key generation above all:
+# build the dependencies with optimisations, even in tests.
+[profile.dev.package."*"]
+opt-level = 3

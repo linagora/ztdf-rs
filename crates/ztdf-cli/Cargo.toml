@@ -1,0 +1,23 @@
+[package]
+name = "ztdf-cli"
+description = "Command line tool for Zero Trust Data Format (ZTDF) objects, interoperable with OpenTDF"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Nothing to publish before the first feature.
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ztdf"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+pollster = "1.0.3"
+ureq = "3.6.0"
+ztdf = { version = "0.0.0", path = "../ztdf" }

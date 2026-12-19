@@ -1,0 +1,61 @@
+# The realm that `opentdf provision keycloak` creates for the interoperability
+# test: two clients that obtain tokens with the client-credentials grant (one
+# that administers the platform's policy, one that only reads and writes TDFs)
+# and the client that the platform's entity resolution uses.
+#
+# The secrets are throwaway values of a stack that listens on localhost only.
+baseUrl: &baseUrl http://localhost:28888
+serverBaseUrl: &serverBaseUrl http://localhost:28080
+audienceMapper: &audienceMapper
+  name: audience-mapper
+  protocol: openid-connect
+  protocolMapper: oidc-audience-mapper
+  config:
+    included.custom.audience: *serverBaseUrl
+    access.token.claim: "true"
+    id.token.claim: "true"
+realms:
+  - realm_repepresentation:
+      realm: opentdf
+      enabled: true
+    custom_realm_roles:
+      - name: opentdf-admin
+      - name: opentdf-standard
+    clients:
+      - client:
+          clientID: opentdf
+          enabled: true
+          name: opentdf
+          serviceAccountsEnabled: true
+          clientAuthenticatorType: client-secret
+          secret: interop-secret
+          protocolMappers:
+            - *audienceMapper
+        sa_realm_roles:
+          - opentdf-admin
+      - client:
+          clientID: opentdf-sdk
+          enabled: true
+          name: opentdf-sdk
+          serviceAccountsEnabled: true
+          clientAuthenticatorType: client-secret
+          secret: interop-secret
+          protocolMappers:
+            - *audienceMapper
+        sa_realm_roles:
+          - opentdf-standard
+      - client:
+          clientID: tdf-entity-resolution
+          enabled: true
+          name: tdf-entity-resolution
+          serviceAccountsEnabled: true
+          clientAuthenticatorType: client-secret
+          secret: interop-secret
+          protocolMappers:
+            - *audienceMapper
+        sa_client_roles:
+          realm-management:
+            - view-clients
+            - query-clients
+            - view-users
+            - query-users

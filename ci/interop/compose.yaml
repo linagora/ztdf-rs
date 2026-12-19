@@ -1,0 +1,92 @@
+# A local OpenTDF platform for the interoperability test: PostgreSQL, Keycloak
+# (the identity provider that issues client-credentials tokens) and the
+# platform itself, whose KAS holds the RSA key that ci/interop/stack.sh
+# generates.
+#
+# Every image is pinned by digest. Bump a pin deliberately, and say so in the
+# commit. The platform shares Keycloak's network namespace, so that the issuer
+# URL in the tokens, http://localhost:28888/auth/realms/opentdf, is reachable
+# from the platform exactly as it is from the host.
+#
+# Run it through ci/interop/stack.sh, which also prepares the keys.
+name: ztdf-interop
+
+services:
+  postgres:
+    image: postgres:15-alpine@sha256:9b8a3e9df409af98166c2faa940273f65a7a09fe4d5639c12027106aaaf3f8c1
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: interop-db
+      POSTGRES_DB: opentdf
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d opentdf"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  keycloak:
+    image: ghcr.io/opentdf/keycloak-standard:26.4.0@sha256:5f3fb534cde6bf006d79f5912473e5d2c828c707cdfc52e16972803aca9d43dd
+    command: ["start-dev"]
+    environment:
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_PORT: "28888"
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HOSTNAME_STRICT: "false"
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: interop-admin
+      # Keycloak's JVM crashes on some Apple Silicon chips unless this is set:
+      #   export JAVA_OPTS_APPEND=-XX:UseSVE=0
+      JAVA_OPTS_APPEND: "${JAVA_OPTS_APPEND:-}"
+    # The platform runs in this container's network namespace, so its port is
+    # published here.
+    ports:
+      - "127.0.0.1:28888:28888"
+      - "127.0.0.1:28080:28080"
+    healthcheck:
+      # The image has no curl: speak HTTP through bash.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/28888
+          && printf 'GET /auth/realms/master HTTP/1.0\r\nHost: localhost:28888\r\n\r\n' >&3
+          && read -r status <&3
+          && [[ "$$status" == *" 200 "* ]]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  # Creates the realm, the roles and the clients of ci/interop/keycloak-data.yaml.
+  provision:
+    image: &platform registry.opentdf.io/platform:v0.27.0@sha256:4f35e6a10af23a2aaeb53133afc28ed8c3a3f23407701e002358231775c5318a
+    network_mode: "service:keycloak"
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    command:
+      - provision
+      - keycloak
+      - --endpoint=http://localhost:28888/auth
+      - --file=/config/keycloak-data.yaml
+      - --username=admin
+      - --password=interop-admin
+    volumes:
+      - ./keycloak-data.yaml:/config/keycloak-data.yaml:ro
+    restart: "no"
+
+  platform:
+    image: *platform
+    network_mode: "service:keycloak"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      provision:
+        condition: service_completed_successfully
+    command: ["start", "--config-file=/config/opentdf.yaml"]
+    volumes:
+      - ./opentdf.yaml:/config/opentdf.yaml:ro
+      - ./state/keys:/keys:ro
+    restart: "no"
