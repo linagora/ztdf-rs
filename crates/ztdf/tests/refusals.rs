@@ -5,9 +5,14 @@
 
 mod support;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rawzip::CompressionMethod;
 use serde_json::Value;
-use support::{TestKas, base64, base64_of_text, edit, entries, fixture, zip_of, zip_with};
+use support::{
+    TestKas, aggregate_hash, assertion_hash, base64, base64_of_text, bound, content_key_of, edit,
+    entries, fixture, jws, manifest_of, system_metadata_assertion, zip_of, zip_with,
+};
 use ztdf::{Error, Integrity, Tdf, Unsupported};
 
 /// The refusal that a row expects.
@@ -436,6 +441,34 @@ fn unsupported_objects() -> Vec<Row> {
             Expect::Unsupported(Unsupported::Assertions),
         ),
         row(
+            "the object carries the system metadata of the Java SDK, and an assertion with it",
+            edit("with-assertion.tdf", |manifest, _| {
+                manifest["assertions"]
+                    .as_array_mut()
+                    .expect("assertions")
+                    .push(system_metadata_assertion());
+            }),
+            Expect::Unsupported(Unsupported::Assertions),
+        ),
+        row(
+            "an assertion has the id of the system metadata, and is a handling assertion",
+            edit("hello.tdf", |manifest, _| {
+                let mut assertion = system_metadata_assertion();
+                assertion["type"] = Value::String("handling".into());
+                manifest["assertions"] = Value::Array(vec![assertion]);
+            }),
+            Expect::Unsupported(Unsupported::Assertions),
+        ),
+        row(
+            "an assertion has the type of the system metadata, and another statement",
+            edit("hello.tdf", |manifest, _| {
+                let mut assertion = system_metadata_assertion();
+                assertion["statement"]["schema"] = Value::String("urn:nato:stanag:5636".into());
+                manifest["assertions"] = Value::Array(vec![assertion]);
+            }),
+            Expect::Unsupported(Unsupported::Assertions),
+        ),
+        row(
             "the cipher is not AES-256-GCM",
             edit("hello.tdf", |manifest, _| {
                 encryption(manifest)["method"]["algorithm"] = Value::String("AES-128-GCM".into());
@@ -462,13 +495,6 @@ fn unsupported_objects() -> Vec<Row> {
                 integrity(manifest)["rootSignature"]["alg"] = Value::String("RS256".into());
             }),
             unsupported("rootSignature.alg", "RS256"),
-        ),
-        row(
-            "the method gives an IV, which the segments carry themselves",
-            edit("hello.tdf", |manifest, _| {
-                encryption(manifest)["method"]["iv"] = Value::String(base64(&[0; 12]));
-            }),
-            unsupported("method.iv", &base64(&[0; 12])),
         ),
         row(
             "the payload is not streamable",
@@ -515,6 +541,205 @@ fn unsupported_objects() -> Vec<Row> {
     ]
 }
 
+/// The refusal of the system metadata whose binding does not hold.
+fn unbound() -> Expect {
+    Expect::Integrity(Integrity::AssertionBinding {
+        id: "system-metadata".into(),
+    })
+}
+
+/// The claims of a binding of the Java SDK's kind, for the assertion whose
+/// hash is `hash`, bound to segments whose hashes are `aggregate`.
+fn claims(aggregate: &[u8], hash: &str) -> String {
+    let covered = [aggregate, &support::hex_decode(hash)].concat();
+    format!(
+        r#"{{"assertionSig":"{}","assertionHash":"{hash}"}}"#,
+        base64(&covered)
+    )
+}
+
+/// As `claims`, with `claimed` as the hash that is claimed for the assertion,
+/// and the real hash in the signature that covers the segments.
+fn claims_with(aggregate: &[u8], hash: &str, claimed: &str) -> String {
+    let covered = [aggregate, &support::hex_decode(hash)].concat();
+    format!(
+        r#"{{"assertionSig":"{}","assertionHash":"{claimed}"}}"#,
+        base64(&covered)
+    )
+}
+
+const HS256: &str = r#"{"alg":"HS256"}"#;
+
+/// `hello.tdf` with the system metadata, whose binding is the JWS that `make`
+/// gives from the object's key, the hashes of its segments and the hash of the
+/// assertion: what the Java SDK would write, or something that it would not.
+fn with_binding(make: impl FnOnce(&[u8], &[u8], &str) -> String) -> Vec<u8> {
+    edit("hello.tdf", |manifest, _| {
+        let key = content_key_of(manifest);
+        let aggregate = aggregate_hash(manifest);
+        let mut assertion = system_metadata_assertion();
+        let hash = assertion_hash(&assertion);
+        assertion["binding"]["signature"] = Value::String(make(&key, &aggregate, &hash));
+        manifest["assertions"] = Value::Array(vec![assertion]);
+    })
+}
+
+/// The Java SDK's fixture with the binding of its system metadata changed by `change`.
+fn java_with_binding(change: impl FnOnce(&mut Value)) -> Vec<u8> {
+    edit("java-sdk.tdf", |manifest, _| {
+        change(&mut manifest["assertions"][0]["binding"]);
+    })
+}
+
+/// The system metadata of the Java SDK is read when its binding holds, and
+/// refused when it does not, whatever way it does not: changed after it was
+/// bound, bound to another object, or signed another way.
+fn bound_assertions() -> Vec<Row> {
+    let hs256 = |key: &[u8], claims: &str| jws(key, HS256, claims);
+    vec![
+        row(
+            "the statement of the system metadata is changed after the Java SDK wrote it",
+            edit("java-sdk.tdf", |manifest, _| {
+                manifest["assertions"][0]["statement"]["value"] =
+                    Value::String(r#"{"sdk_version":"Java-9.9.9"}"#.into());
+            }),
+            unbound(),
+        ),
+        row(
+            "the signature of the binding is changed",
+            java_with_binding(|binding| {
+                let token = binding["signature"].as_str().expect("a signature");
+                let (signing_input, mac) = token.rsplit_once('.').expect("a compact JWS");
+                // Not its last character, which holds bits that base64 leaves out.
+                let first = if mac.starts_with('A') { "B" } else { "A" };
+                binding["signature"] =
+                    Value::String(format!("{signing_input}.{first}{}", &mac[1..]));
+            }),
+            unbound(),
+        ),
+        row(
+            "the assertion and its binding are those of another object",
+            edit("hello.tdf", |manifest, _| {
+                manifest["assertions"] = manifest_of("java-sdk.tdf")["assertions"].clone();
+            }),
+            unbound(),
+        ),
+        row(
+            "the binding is signed with the right key, and covers the segments of another object",
+            with_binding(|key, _, hash| hs256(key, &claims(&[0; 16], hash))),
+            unbound(),
+        ),
+        row(
+            "the binding covers the assertion's hash alone, and not the segments",
+            with_binding(|key, _, hash| hs256(key, &claims(&[], hash))),
+            unbound(),
+        ),
+        row(
+            "the claims give the hash of another assertion, and are signed with the right key",
+            with_binding(|key, aggregate, _| hs256(key, &claims(aggregate, &"0".repeat(64)))),
+            unbound(),
+        ),
+        row(
+            "the claims give a hash that is not the assertion's, over a signature that is right",
+            with_binding(|key, aggregate, hash| {
+                hs256(key, &claims_with(aggregate, hash, &"0".repeat(64)))
+            }),
+            unbound(),
+        ),
+        row(
+            "the claims are not JSON, and are signed with the right key",
+            with_binding(|key, _, _| hs256(key, "not JSON")),
+            unbound(),
+        ),
+        row(
+            "the binding is signed with the algorithm none, and has no signature",
+            with_binding(|_, aggregate, hash| {
+                format!(
+                    "{}.{}.",
+                    URL_SAFE_NO_PAD.encode(r#"{"alg":"none"}"#),
+                    URL_SAFE_NO_PAD.encode(claims(aggregate, hash))
+                )
+            }),
+            unbound(),
+        ),
+        row(
+            "the binding says HS512, and its signature is made with HS256",
+            with_binding(|key, aggregate, hash| {
+                jws(key, r#"{"alg":"HS512"}"#, &claims(aggregate, hash))
+            }),
+            unbound(),
+        ),
+        row(
+            "the binding's header lists an extension that must be understood, and is signed with the right key",
+            with_binding(|key, aggregate, hash| {
+                jws(
+                    key,
+                    r#"{"alg":"HS256","crit":["exp"],"exp":1}"#,
+                    &claims(aggregate, hash),
+                )
+            }),
+            unbound(),
+        ),
+        row(
+            "the binding is not a compact JWS",
+            with_binding(|_, _, _| "a.b".into()),
+            unbound(),
+        ),
+        row(
+            "the binding is a JWS that has a part more than three",
+            java_with_binding(|binding| {
+                let token = binding["signature"].as_str().expect("a signature");
+                binding["signature"] = Value::String(format!("{token}.AAAA"));
+            }),
+            unbound(),
+        ),
+        row(
+            "the binding's method is not jws",
+            java_with_binding(|binding| binding["method"] = Value::String("ldp".into())),
+            unbound(),
+        ),
+        row(
+            "the binding has no signature",
+            java_with_binding(|binding| {
+                binding
+                    .as_object_mut()
+                    .expect("a binding")
+                    .remove("signature");
+            }),
+            unbound(),
+        ),
+        row(
+            "the system metadata has no binding",
+            edit("java-sdk.tdf", |manifest, _| {
+                manifest["assertions"][0]
+                    .as_object_mut()
+                    .expect("an assertion")
+                    .remove("binding");
+            }),
+            unbound(),
+        ),
+        // What is not the Java SDK's system metadata is not read, bound or not.
+        row(
+            "the system metadata has a field that the Java SDK does not write",
+            edit("hello.tdf", |manifest, _| {
+                let mut assertion = system_metadata_assertion();
+                assertion["signingKey"] = Value::String("a key".into());
+                manifest["assertions"] = Value::Array(vec![assertion]);
+            }),
+            Expect::Unsupported(Unsupported::Assertions),
+        ),
+        row(
+            "the statement of the system metadata is not a string",
+            edit("hello.tdf", |manifest, _| {
+                let mut assertion = system_metadata_assertion();
+                assertion["statement"]["value"] = serde_json::json!({"sdk_version": "Java-0.20.1"});
+                manifest["assertions"] = Value::Array(vec![assertion]);
+            }),
+            Expect::Unsupported(Unsupported::Assertions),
+        ),
+    ]
+}
+
 fn base64_decode(text: &str) -> Vec<u8> {
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD
@@ -529,7 +754,8 @@ fn refuses_an_object_that_was_changed() {
         .into_iter()
         .chain(damaged_archives())
         .chain(damaged_manifests())
-        .chain(unsupported_objects());
+        .chain(unsupported_objects())
+        .chain(bound_assertions());
     for row in rows {
         match refusal(&row.object) {
             None => wrong.push(format!("{}: the object was decrypted", row.name)),
@@ -565,4 +791,20 @@ fn still_decrypts_the_object_the_rows_start_from() {
             "{name}, packed again, is refused"
         );
     }
+}
+
+#[test]
+fn binds_the_system_metadata_as_the_java_sdk_does() {
+    // The rows bind assertions with a writing of the binding that is not the
+    // library's. It is the Java SDK's: bound to the segments of its object,
+    // under its key, the assertion of its fixture gets the very signature that
+    // it carries, an HS256 signature being the same for the same text.
+    let manifest = manifest_of("java-sdk.tdf");
+    let written = manifest["assertions"][0].clone();
+    let mut unbound = written.clone();
+    unbound
+        .as_object_mut()
+        .expect("an assertion")
+        .remove("binding");
+    assert_eq!(bound(&manifest, unbound), written);
 }

@@ -22,6 +22,7 @@
 //! this machine only.
 
 mod archive;
+mod assertion;
 mod crypto;
 mod error;
 mod kas;
