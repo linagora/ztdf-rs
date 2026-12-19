@@ -25,7 +25,7 @@ The command line tool comes with the first decryption feature.
 
 ## Building
 
-Rust 1.85 or later:
+Rust 1.87 or later:
 
 ```sh
 cargo build --workspace
