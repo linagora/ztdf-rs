@@ -20,6 +20,9 @@ use ztdf::{Error, Integrity, Tdf, Unsupported};
 enum Expect {
     Archive,
     Manifest,
+    /// A manifest refused for its field of this name, which the refusal names.
+    /// It is the manifest's own words, not the suite's, that the row looks for.
+    ManifestAbout(&'static str),
     Unsupported(Unsupported),
     Integrity(Integrity),
     KasRefused,
@@ -29,6 +32,7 @@ impl Expect {
     fn met_by(&self, error: &Error) -> bool {
         match (self, error) {
             (Self::Archive, Error::Archive(_)) | (Self::Manifest, Error::Manifest(_)) => true,
+            (Self::ManifestAbout(field), Error::Manifest(reason)) => reason.contains(field),
             (Self::Unsupported(expected), Error::Unsupported(found)) => expected == found,
             (Self::Integrity(expected), Error::Integrity(found)) => expected == found,
             (Self::KasRefused, Error::Kas(ztdf::KasError::Refused { .. })) => true,
@@ -414,11 +418,21 @@ fn unsupported_objects() -> Vec<Row> {
             Expect::Unsupported(Unsupported::SchemaVersion(Some("4.4.0".into()))),
         ),
         row(
-            "the key is wrapped for an EC key",
-            edit("hello.tdf", |manifest, _| {
-                key_access(manifest)["type"] = Value::String("ec-wrapped".into());
+            "the key is wrapped for an EC key, and the ephemeral key is gone",
+            edit("hello-ec.tdf", |manifest, _| {
+                key_access(manifest)
+                    .as_object_mut()
+                    .expect("a key access object")
+                    .remove("ephemeralPublicKey");
             }),
-            Expect::Unsupported(Unsupported::KeyAccessType("ec-wrapped".into())),
+            Expect::ManifestAbout("ephemeralPublicKey"),
+        ),
+        row(
+            "the key is wrapped for an EC key, and the ephemeral key is empty",
+            edit("hello-ec.tdf", |manifest, _| {
+                key_access(manifest)["ephemeralPublicKey"] = Value::String(String::new());
+            }),
+            Expect::ManifestAbout("ephemeralPublicKey"),
         ),
         row(
             "the key is wrapped for a hybrid key",

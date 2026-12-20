@@ -59,9 +59,9 @@ ztdf_encrypt() {
 
 # edit_object IN OUT WHAT [PATH VALUE] repacks an object, changed. WHAT is
 # `manifest`, which sets the manifest's field at PATH (dots, and numbers for
-# lists) to VALUE, `payload`, which flips a bit in the middle of the payload,
-# or `tag`, which flips one in the tag that ends it. The Zip archive stays
-# valid: only the object is changed.
+# lists) to VALUE, `drop`, which leaves the field at PATH out, `payload`, which
+# flips a bit in the middle of the payload, or `tag`, which flips one in the
+# tag that ends it. The Zip archive stays valid: only the object is changed.
 edit_object() {
   python3 -I - "$@" <<'PY'
 import json, sys, zipfile
@@ -69,14 +69,17 @@ import json, sys, zipfile
 source, target, what = sys.argv[1:4]
 with zipfile.ZipFile(source) as archive:
     parts = {info.filename: archive.read(info) for info in archive.infolist()}
-if what == "manifest":
-    path, value = sys.argv[4:6]
+if what in ("manifest", "drop"):
+    path = sys.argv[4]
     manifest = json.loads(parts["0.manifest.json"])
     node = manifest
     keys = path.split(".")
     for key in keys[:-1]:
         node = node[int(key)] if isinstance(node, list) else node[key]
-    node[keys[-1]] = value
+    if what == "drop":
+        del node[keys[-1]]
+    else:
+        node[keys[-1]] = sys.argv[5]
     parts["0.manifest.json"] = json.dumps(manifest).encode()
 else:
     payload = bytearray(parts["0.payload"])
@@ -163,6 +166,28 @@ is_refused "an object whose payload was changed" "$work/payload.tdf" "does not a
 
 encrypt "$work/small.txt" "$work/legacy.tdf" --target-mode 4.2.2
 is_refused "an object older than TDF 4.3.0" "$work/legacy.tdf" unsupported
+
+# An object wrapped for an elliptic curve key, as otdfctl writes it for the KAS's
+# P-256 key: the KAS does the key agreement, and gives the key as it does for an
+# RSA object, so the tool sends the object's ephemeral key and nothing else.
+encrypt "$work/small.txt" "$work/ec.tdf" --wrapping-key-algorithm ec:secp256r1
+decrypts_to "an object wrapped for an elliptic curve key" "$work/small.txt" "$work/ec.tdf"
+edit_object "$work/ec.tdf" "$work/ec-policy.tdf" manifest encryptionInformation.policy "$(printf '{"uuid":"changed","body":{"dataAttributes":null,"dissem":null}}' | base64 | tr -d '\n')"
+is_refused "an elliptic curve object whose policy was changed" "$work/ec-policy.tdf" invalid_argument
+edit_object "$work/ec.tdf" "$work/ec-no-key.tdf" manifest encryptionInformation.keyAccess.0.ephemeralPublicKey ""
+is_refused "an elliptic curve object without its ephemeral key" "$work/ec-no-key.tdf" ephemeralPublicKey
+
+# What the platform needs of a key access object (docs/interop-notes.md, K14):
+# the identifier of the key, for an object wrapped for an elliptic curve key, and
+# the version of the key access object's schema, for none.
+edit_object "$work/ec.tdf" "$work/ec-no-kid.tdf" drop encryptionInformation.keyAccess.0.kid
+is_refused "an elliptic curve object without the identifier of its key" "$work/ec-no-kid.tdf" "bad request"
+edit_object "$work/ec.tdf" "$work/ec-no-version.tdf" drop encryptionInformation.keyAccess.0.schemaVersion
+decrypts_to "an elliptic curve object without its key access schema version" "$work/small.txt" "$work/ec-no-version.tdf"
+edit_object "$work/small.tdf" "$work/no-kid.tdf" drop encryptionInformation.keyAccess.0.kid
+decrypts_to "an RSA object without the identifier of its key" "$work/small.txt" "$work/no-kid.tdf"
+edit_object "$work/small.tdf" "$work/no-version.tdf" drop encryptionInformation.keyAccess.0.schemaVersion
+decrypts_to "an RSA object without its key access schema version" "$work/small.txt" "$work/no-version.tdf"
 
 if ZTDF_TOKEN=not-a-token decrypt "$work/small.tdf" "$work/token.out" 2>"$work/token.err"; then
   fail "a wrong token: the object was decrypted"

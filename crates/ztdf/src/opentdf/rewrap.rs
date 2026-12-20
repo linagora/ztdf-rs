@@ -70,6 +70,9 @@ pub(super) fn request_body(
         ("kid", &key_access.kid),
         ("sid", &key_access.sid),
         ("encryptedMetadata", &key_access.encrypted_metadata),
+        // An object wrapped for an elliptic curve key: the KAS needs the
+        // ephemeral key to make the agreement (docs/interop-notes.md, K14).
+        ("ephemeralPublicKey", &key_access.ephemeral_public_key),
     ] {
         if let Some(value) = value {
             object[field] = json!(value);

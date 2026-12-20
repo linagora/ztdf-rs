@@ -84,6 +84,10 @@ pub struct EncryptionInformation {
 pub enum KeyAccessType {
     /// `wrapped`: the key is encrypted with the KAS's RSA public key.
     Wrapped,
+    /// `ec-wrapped`: the key is encrypted with a key that is derived from an
+    /// elliptic curve key agreement between the KAS's key and an ephemeral key,
+    /// which the key access object holds.
+    EcWrapped,
     /// Another type, by the name that the manifest gives it.
     Other(String),
 }
@@ -93,6 +97,7 @@ impl KeyAccessType {
     pub fn as_str(&self) -> &str {
         match self {
             Self::Wrapped => "wrapped",
+            Self::EcWrapped => "ec-wrapped",
             Self::Other(name) => name,
         }
     }
@@ -102,6 +107,7 @@ impl From<String> for KeyAccessType {
     fn from(name: String) -> Self {
         match name.as_str() {
             "wrapped" => Self::Wrapped,
+            "ec-wrapped" => Self::EcWrapped,
             _ => Self::Other(name),
         }
     }
@@ -226,8 +232,8 @@ pub struct Segment {
 impl Manifest {
     /// The one key access object of an object that this version can decrypt, or
     /// why it cannot: an older or newer schema, assertions, a key that is not
-    /// RSA-wrapped or is split, or a cipher or a layout other than the ones
-    /// that OpenTDF's tools write.
+    /// wrapped for an RSA or an elliptic curve key or is split, or a cipher or
+    /// a layout other than the ones that OpenTDF's tools write.
     pub(crate) fn supported_key_access(&self) -> Result<&KeyAccess, Error> {
         let info = &self.encryption_information;
         // A manifest with no key access object names no KAS to get a key from,
@@ -250,6 +256,20 @@ impl Manifest {
         };
         match &key_access.kind {
             KeyAccessType::Wrapped => {}
+            // The KAS does the key agreement with the ephemeral key, and gives
+            // the key as it does for an RSA object: the reader sends the
+            // ephemeral key, and has nothing else to do.
+            KeyAccessType::EcWrapped => {
+                if key_access
+                    .ephemeral_public_key
+                    .as_deref()
+                    .is_none_or(str::is_empty)
+                {
+                    return Err(Error::Manifest(
+                        "an ec-wrapped key access object has no ephemeralPublicKey".into(),
+                    ));
+                }
+            }
             KeyAccessType::Other(name) => {
                 return Err(Unsupported::KeyAccessType(name.clone()).into());
             }

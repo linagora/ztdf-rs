@@ -11,6 +11,7 @@ Next to each object is its content key, `<name>.key`: the hexadecimal digits of 
 | `two-segments.tdf` | the line `ztdf fixture line`, repeated, cut at 2 MiB plus one byte | Two segments: a full one, and one of a single byte. |
 | `legacy-4.2.2.tdf` | as `hello.tdf` | Written with `--target-mode 4.2.2`: no schema version, hex-encoded signatures. |
 | `with-assertion.tdf` | as `hello.tdf` | Written with an assertion. |
+| `hello-ec.tdf` | as `hello.tdf` | Written with `--wrapping-key-algorithm ec:secp256r1`, for the KAS's P-256 key: an `ec-wrapped` key access object, with its ephemeral key (docs/interop-notes.md, O22). Its content key is the one that `content-key.sh` derives with the KAS's key, with openssl. |
 | `java-sdk.tdf` | as `hello.tdf` | Written by the Java SDK 0.20.1: its system metadata assertion, no IV in the method, and an archive of data descriptors (docs/interop-notes.md, O13). |
 | `js-sdk.tdf` | as `hello.tdf` | Written by the JavaScript SDK 0.24.0: an IV in the method that is the IV of no segment, and an archive of data descriptors (docs/interop-notes.md, O14 and O16). |
 

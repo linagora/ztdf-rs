@@ -1,5 +1,7 @@
 # Configuration of the platform in the interoperability stack (compose.yaml).
-# Its KAS holds the RSA key that ci/interop/stack.sh writes to state/keys.
+# Its KAS holds the keys that ci/interop/stack.sh writes to state/keys: an RSA
+# key (kid r1) and an elliptic curve key, P-256 (e1), on its file keyring, with
+# the elliptic curve objects of TDF switched on.
 logger:
   level: debug
   type: text
@@ -15,12 +17,16 @@ services:
   kas:
     registered_kas_uri: http://localhost:28080
     key_management: false
+    preview:
+      ec_tdf_enabled: true
     keyring:
       - kid: r1
         alg: rsa:2048
       - kid: r1
         alg: rsa:2048
         legacy: true
+      - kid: e1
+        alg: ec:secp256r1
   entityresolution:
     log_level: info
     url: http://localhost:28888/auth
@@ -54,4 +60,8 @@ server:
           alg: rsa:2048
           private: /keys/kas-private.pem
           cert: /keys/kas-cert.pem
+        - kid: e1
+          alg: ec:secp256r1
+          private: /keys/kas-ec-private.pem
+          cert: /keys/kas-ec-cert.pem
   port: 28080

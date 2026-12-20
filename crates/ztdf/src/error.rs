@@ -38,7 +38,8 @@ pub enum Unsupported {
     /// The manifest's schema version is not 4.3.0, or there is none. Older
     /// objects encode their root signature and segment hashes differently.
     SchemaVersion(Option<String>),
-    /// A key access object that is not RSA-wrapped: the value is its type.
+    /// A key access object that is neither `wrapped` (RSA) nor `ec-wrapped`:
+    /// the value is its type.
     KeyAccessType(String),
     /// More than one key access object: keys split across KAS, or alternative
     /// KAS.
@@ -165,7 +166,7 @@ impl fmt::Display for Unsupported {
             }
             Self::KeyAccessType(kind) => write!(
                 f,
-                "key access type {kind:?}, only \"wrapped\" (RSA) is read"
+                "key access type {kind:?}, only \"wrapped\" (RSA) and \"ec-wrapped\" are read"
             ),
             Self::KeySplit => write!(f, "several key access objects (split keys)"),
             Self::Assertions => write!(f, "assertions"),

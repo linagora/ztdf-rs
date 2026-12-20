@@ -224,7 +224,7 @@ pub fn base64_of_text(text: &str) -> String {
 }
 
 /// The objects that have their content key next to them, by name.
-const KEYED_FIXTURES: [&str; 7] = [
+const KEYED_FIXTURES: [&str; 8] = [
     "hello",
     "empty",
     "two-segments",
@@ -232,6 +232,7 @@ const KEYED_FIXTURES: [&str; 7] = [
     "with-assertion",
     "java-sdk",
     "js-sdk",
+    "hello-ec",
 ];
 
 /// The content key of the fixture whose key access object holds

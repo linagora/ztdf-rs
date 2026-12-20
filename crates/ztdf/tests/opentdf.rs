@@ -14,7 +14,7 @@ use rsa::pkcs8::DecodePublicKey;
 use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::Sha256;
-use support::{content_key_for, fixture};
+use support::{content_key_for, fixture, manifest_of};
 use ztdf::opentdf::{
     AccessToken, HttpRequest, HttpResponse, HttpTransport, KasEndpoint, OpenTdfClient,
     TransportError,
@@ -91,6 +91,23 @@ fn base64url_json(part: &str) -> Value {
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(part).expect("base64url")).expect("JSON")
 }
 
+/// The key access object that the one request of the stand-in carries, as the
+/// client sent it: in the claims of the signed token, in the request body.
+fn sent_key_access(kas: &FakeKas) -> Value {
+    let body: Value = serde_json::from_slice(&kas.only_request().body).expect("JSON");
+    let claims = base64url_json(
+        body["signedRequestToken"]
+            .as_str()
+            .expect("a token")
+            .split('.')
+            .nth(1)
+            .expect("claims"),
+    );
+    let request_body: Value =
+        serde_json::from_str(claims["requestBody"].as_str().expect("a body")).expect("JSON");
+    request_body["requests"][0]["keyAccessObjects"][0]["keyAccessObject"].clone()
+}
+
 /// The platform's answer to a request that is well formed.
 fn release(request: &HttpRequest) -> HttpResponse {
     let body: Value = serde_json::from_slice(&request.body).expect("the body is JSON");
@@ -124,6 +141,20 @@ fn release(request: &HttpRequest) -> HttpResponse {
     let policy = policy_request["policy"]["body"].as_str().expect("a policy");
     let object = &policy_request["keyAccessObjects"][0];
     let key_access = &object["keyAccessObject"];
+
+    // The platform wants the ephemeral key of an object that was wrapped for an
+    // elliptic curve key, to make the agreement with its own (docs/interop-notes.md,
+    // K14), and the identifier of its key.
+    if key_access["type"] == "ec-wrapped"
+        && (key_access["ephemeralPublicKey"]
+            .as_str()
+            .is_none_or(str::is_empty)
+            || key_access["kid"].as_str().is_none_or(str::is_empty))
+    {
+        return refused(
+            "invalid_argument: request error\nrpc error: code = InvalidArgument desc = invalid ephemeral public key",
+        );
+    }
 
     // The KAS holds the content key of each fixture. A key access object that
     // no fixture has is one that it cannot unwrap.
@@ -226,21 +257,36 @@ fn decrypts_through_the_endpoint_the_caller_gave() {
     assert_eq!(header(&request, "Content-Type"), Some("application/json"));
     assert_eq!(header(&request, "Connect-Protocol-Version"), Some("1"));
     // The KAS still learns which address the object keeps for it.
-    let body: Value = serde_json::from_slice(&request.body).expect("JSON");
-    let claims = base64url_json(
-        body["signedRequestToken"]
-            .as_str()
-            .expect("a token")
-            .split('.')
-            .nth(1)
-            .expect("claims"),
-    );
-    let request_body: Value =
-        serde_json::from_str(claims["requestBody"].as_str().expect("a body")).expect("JSON");
-    assert_eq!(
-        request_body["requests"][0]["keyAccessObjects"][0]["keyAccessObject"]["url"],
-        "http://localhost:28080/kas"
-    );
+    assert_eq!(sent_key_access(&kas)["url"], "http://localhost:28080/kas");
+}
+
+#[test]
+fn asks_for_the_key_of_an_elliptic_curve_object_with_its_ephemeral_key() {
+    // docs/interop-notes.md, K13 and K14: the request for an object that was
+    // wrapped for an elliptic curve key holds the key access object as it is,
+    // its type, its key's identifier and its ephemeral key included. The
+    // platform answers for it as for an RSA one, wrapped for the client's key.
+    let kas = FakeKas::new(Answer::Release);
+    let tdf = Tdf::parse(&fixture("hello-ec.tdf")).expect("the object parses");
+    let client = client(&kas);
+
+    let plaintext = pollster::block_on(tdf.decrypt(&client)).expect("the object decrypts");
+
+    assert_eq!(plaintext, b"hello, ztdf\n");
+    let sent = sent_key_access(&kas);
+    let written = &manifest_of("hello-ec.tdf")["encryptionInformation"]["keyAccess"][0];
+    assert_eq!(sent["type"], "ec-wrapped");
+    assert_eq!(sent["kid"], written["kid"]);
+    assert_eq!(sent["ephemeralPublicKey"], written["ephemeralPublicKey"]);
+}
+
+#[test]
+fn sends_no_ephemeral_key_for_an_rsa_object() {
+    let kas = FakeKas::new(Answer::Release);
+
+    decrypt(&kas).expect("the object decrypts");
+
+    assert_eq!(sent_key_access(&kas).get("ephemeralPublicKey"), None);
 }
 
 #[test]
