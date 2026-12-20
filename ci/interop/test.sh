@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# The interoperability test, from end to end: objects that OpenTDF's own tool,
-# otdfctl, writes against the local platform are decrypted by `ztdf decrypt`,
-# which asks the platform's KAS for their keys. Objects that must be refused
-# are refused, and nothing is written for them.
+# The interoperability test, from end to end, in both directions. Objects that
+# OpenTDF's own tool, otdfctl, writes against the local platform are decrypted
+# by `ztdf decrypt`, which asks the platform's KAS for their keys. Objects that
+# `ztdf encrypt` writes, for the key that the platform's KAS gives, are decrypted
+# by otdfctl. Objects that must be refused are refused, and nothing is written
+# for them.
 #
 # Run it with the stack up (ci/interop/stack.sh up). It builds the tool, and
 # installs otdfctl if it is missing.
@@ -44,6 +46,17 @@ decrypt() {
   "$ztdf" decrypt "$1" --output "$2" --kas-endpoint "$platform_url"
 }
 
+# The address that objects written by the tool under test record for the KAS.
+kas_url=$platform_url/kas
+
+# ztdf_encrypt INPUT OBJECT [ZTDF OPTIONS...] writes OBJECT with the tool under
+# test, for the key that the platform's KAS gives.
+ztdf_encrypt() {
+  local input=$1 object=$2
+  shift 2
+  "$ztdf" encrypt "$input" --output "$object" --kas-url "$kas_url" --kas-endpoint "$platform_url" "$@"
+}
+
 # edit_object IN OUT WHAT [PATH VALUE] repacks an object, changed. WHAT is
 # `manifest`, which sets the manifest's field at PATH (dots, and numbers for
 # lists) to VALUE, or `payload`, which flips a bit in the middle of the
@@ -81,6 +94,19 @@ decrypts_to() {
     fail "$name: the object was refused: $(cat "$work/$name.err")"
   elif ! cmp -s "$input" "$output"; then
     fail "$name: the plaintext is not the file that was encrypted"
+  else
+    echo "ok: $name"
+  fi
+}
+
+# otdfctl_decrypts NAME INPUT OBJECT: otdfctl, another implementation, must
+# decrypt OBJECT to the content of INPUT.
+otdfctl_decrypts() {
+  local name=$1 input=$2 object=$3 output="$work/$1.otdfctl.out"
+  if ! otdfctl_as opentdf-sdk decrypt "$object" --out "$output" </dev/null >/dev/null 2>"$work/$name.otdfctl.err"; then
+    fail "$name: otdfctl refused the object: $(cat "$work/$name.otdfctl.err")"
+  elif ! cmp -s "$input" "$output"; then
+    fail "$name: otdfctl did not give back the file that was encrypted"
   else
     echo "ok: $name"
   fi
@@ -142,6 +168,100 @@ elif ! grep -q unauthenticated "$work/token.err"; then
 else
   echo "ok: a wrong token"
 fi
+
+# The other direction: what `ztdf encrypt` writes, for the key that the platform's
+# KAS gives, is read by otdfctl and by the tool itself.
+# write_object NAME INPUT [ZTDF OPTIONS...] writes "$work/written-NAME.tdf", and
+# says what the tool said when it cannot.
+write_object() {
+  local name=$1 input=$2
+  shift 2
+  if ! ztdf_encrypt "$input" "$work/written-$name.tdf" "$@" 2>"$work/written-$name.err"; then
+    fail "ztdf could not write $name: $(cat "$work/written-$name.err")"
+  fi
+}
+write_object small "$work/small.txt"
+write_object empty "$work/empty.txt"
+write_object three-segments "$work/three-segments.bin"
+write_object short-segments "$work/small.txt" --segment-size 8
+for name in small empty three-segments short-segments; do
+  case $name in
+    empty) input=$work/empty.txt ;;
+    three-segments) input=$work/three-segments.bin ;;
+    *) input=$work/small.txt ;;
+  esac
+  otdfctl_decrypts "otdfctl reads what ztdf wrote: $name" "$input" "$work/written-$name.tdf"
+  decrypts_to "ztdf reads what ztdf wrote: $name" "$input" "$work/written-$name.tdf"
+done
+if grep -Eq 'SHA-256 fingerprint [0-9a-f]{64}' "$work/written-small.err" 2>/dev/null; then
+  echo "ok: the tool says the fingerprint of the key it wrapped for"
+else
+  fail "the tool did not say the fingerprint of the key: $(cat "$work/written-small.err")"
+fi
+
+# The key can also come from a file, with its identifier.
+curl --fail --silent --show-error --header 'Content-Type: application/json' \
+  --data '{"algorithm":"rsa:2048"}' "$platform_url/kas.AccessService/PublicKey" >"$work/public-key.json"
+python3 -I - "$work/public-key.json" "$work/kas-key.pem" "$work/kas-key.kid" <<'PY'
+import json, sys
+
+answer = json.load(open(sys.argv[1]))
+open(sys.argv[2], "w").write(answer["publicKey"])
+open(sys.argv[3], "w").write(answer["kid"])
+PY
+if ! "$ztdf" encrypt "$work/small.txt" --output "$work/written-from-file.tdf" --kas-url "$kas_url" \
+  --kas-public-key "$work/kas-key.pem" --kas-key-id "$(cat "$work/kas-key.kid")" 2>"$work/written-from-file.err"; then
+  fail "ztdf could not write for a key from a file: $(cat "$work/written-from-file.err")"
+fi
+otdfctl_decrypts "otdfctl reads an object written for a key from a file" "$work/small.txt" "$work/written-from-file.tdf"
+
+# An object written for an attribute that nobody holds is refused by the KAS,
+# whoever wrote it.
+write_object attribute "$work/small.txt" --attr "https://interop-$suffix.test/attr/level/value/secret"
+if otdfctl_as opentdf-sdk decrypt "$work/written-attribute.tdf" --out "$work/written-attribute.out" </dev/null >/dev/null 2>"$work/written-attribute.err"; then
+  fail "an object written under an attribute that nobody holds: the object was decrypted"
+elif ! grep -q permission_denied "$work/written-attribute.err"; then
+  fail "an object written under an attribute that nobody holds: refused for another reason: $(cat "$work/written-attribute.err")"
+else
+  echo "ok: an object written under an attribute that nobody holds"
+fi
+
+# What the tool refuses to write, and says why, before it writes anything.
+refuses_to_write() {
+  local name=$1 pattern=$2
+  shift 2
+  if "$ztdf" encrypt "$work/small.txt" --output "$work/refused.tdf" --kas-url "$kas_url" "$@" 2>"$work/refused.err"; then
+    fail "$name: an object was written"
+  elif ! grep -q -- "$pattern" "$work/refused.err"; then
+    fail "$name: refused for another reason than $pattern: $(cat "$work/refused.err")"
+  elif [[ -e "$work/refused.tdf" ]]; then
+    fail "$name: a file was written for a refused object"
+  else
+    echo "ok: $name"
+  fi
+}
+refuses_to_write "a name that is not an attribute value" "not an attribute value" \
+  --kas-endpoint "$platform_url" --attr level
+refuses_to_write "a key request over plain http to another machine" "plain http" \
+  --kas-endpoint http://kas.invalid
+refuses_to_write "a segment size of zero" "segment size" \
+  --kas-endpoint "$platform_url" --segment-size 0
+# The KAS's key comes one way, and a key from a file comes with its identifier,
+# which the object records.
+refuses_to_write "a key from a file without its identifier" "--kas-key-id" \
+  --kas-public-key "$work/kas-key.pem"
+refuses_to_write "no way to the KAS's key" "--kas-endpoint" \
+  --segment-size 8
+refuses_to_write "two ways to the KAS's key" "one of" \
+  --kas-endpoint "$platform_url" --kas-public-key "$work/kas-key.pem" --kas-key-id r1
+refuses_to_write "an algorithm for a key from a file" "--algorithm" \
+  --kas-public-key "$work/kas-key.pem" --kas-key-id r1 --algorithm rsa:2048
+refuses_to_write "a name that is not an algorithm" "rsa:2048" \
+  --kas-endpoint "$platform_url" --algorithm aes:256
+
+# What the library writes is checked by decrypting, whoever wrote the changes.
+edit_object "$work/written-three-segments.tdf" "$work/written-body.tdf" payload
+is_refused "an object that ztdf wrote, whose ciphertext was changed" "$work/written-body.tdf" "does not authenticate"
 
 if ((failures > 0)); then
   echo "$failures check(s) failed." >&2
