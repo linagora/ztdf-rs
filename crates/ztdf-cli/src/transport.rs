@@ -13,8 +13,11 @@ pub struct UreqTransport {
 impl UreqTransport {
     pub fn new() -> Self {
         // The KAS says why it refuses in the body of an error status: keep it.
+        // A redirect is given back as it is, and not followed: the library has
+        // checked the endpoint, and not where a redirect leads.
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(60)))
             .build();
         Self {

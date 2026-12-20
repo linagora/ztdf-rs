@@ -120,9 +120,9 @@ pub enum KasError {
     /// The KAS's answer is not what the protocol says, or what it released is
     /// not a key.
     Protocol(String),
-    /// The client did not send the access token, because its endpoint is plain
+    /// The client did not send its request, because its endpoint is plain
     /// `http://` to a host other than this machine: anyone on the path could
-    /// read the token.
+    /// read the access token, or whatever else authenticates the request.
     InsecureEndpoint {
         /// The host that the endpoint names.
         host: String,
@@ -154,7 +154,7 @@ impl KasError {
         Self::Protocol(message.into())
     }
 
-    /// A token held back from a plain `http://` endpoint, which names `host`.
+    /// A request held back from a plain `http://` endpoint, which names `host`.
     pub fn insecure_endpoint(host: impl Into<String>) -> Self {
         Self::InsecureEndpoint { host: host.into() }
     }
@@ -173,8 +173,9 @@ impl fmt::Display for KasError {
             Self::Protocol(message) => write!(f, "the KAS's answer is not valid: {message}"),
             Self::InsecureEndpoint { host } => write!(
                 f,
-                "the access token is not sent over plain http to {host:?}: use an https endpoint \
-                 (plain http is for this machine only)"
+                "the request is not sent over plain http to {host:?}, where anyone on the path \
+                 could read the access token, or what else authenticates it: use an https \
+                 endpoint (plain http is for this machine only)"
             ),
             Self::InsecureKeyEndpoint { host } => write!(
                 f,

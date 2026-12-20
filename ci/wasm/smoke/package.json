@@ -1,0 +1,11 @@
+{
+  "name": "ztdf-smoke",
+  "private": true,
+  "type": "module",
+  "description": "What a project that installs @linagora/ztdf does with it: ci/wasm/test-package.sh runs it.",
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.0.2",
+    "vite": "8.3.1"
+  }
+}

@@ -6,6 +6,7 @@
 mod support;
 
 use std::cell::RefCell;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -91,18 +92,23 @@ fn base64url_json(part: &str) -> Value {
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(part).expect("base64url")).expect("JSON")
 }
 
-/// The key access object that the one request of the stand-in carries, as the
-/// client sent it: in the claims of the signed token, in the request body.
-fn sent_key_access(kas: &FakeKas) -> Value {
+/// The claims of the signed token that the one request of the stand-in carries.
+fn sent_claims(kas: &FakeKas) -> Value {
     let body: Value = serde_json::from_slice(&kas.only_request().body).expect("JSON");
-    let claims = base64url_json(
+    base64url_json(
         body["signedRequestToken"]
             .as_str()
             .expect("a token")
             .split('.')
             .nth(1)
             .expect("claims"),
-    );
+    )
+}
+
+/// The key access object that the one request of the stand-in carries, as the
+/// client sent it: in the claims of the signed token, in the request body.
+fn sent_key_access(kas: &FakeKas) -> Value {
+    let claims = sent_claims(kas);
     let request_body: Value =
         serde_json::from_str(claims["requestBody"].as_str().expect("a body")).expect("JSON");
     request_body["requests"][0]["keyAccessObjects"][0]["keyAccessObject"].clone()
@@ -329,6 +335,21 @@ fn reports_a_network_failure_apart_from_a_refusal() {
 }
 
 #[test]
+fn reports_a_redirect_as_one_that_is_not_followed() {
+    // What a transport hands over that follows no redirect. It is no refusal:
+    // the KAS has not answered.
+    let kas = FakeKas::new(Answer::Status(307, ""));
+
+    match decrypt(&kas) {
+        Err(Error::Kas(KasError::Network(message))) => assert_eq!(
+            message,
+            "HTTP status 307, a redirect, which is not followed"
+        ),
+        other => panic!("expected a network failure, got {other:?}"),
+    }
+}
+
+#[test]
 fn reports_an_answer_that_is_not_the_protocol() {
     let kas = FakeKas::new(Answer::Status(200, "<html>a proxy's error page</html>"));
 
@@ -414,4 +435,116 @@ fn sends_the_token_over_https_or_plain_http_to_the_local_machine() {
         );
         assert_eq!(kas.only_request().url, rewrap_url);
     }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("the clock is set after 1970")
+        .as_secs()
+}
+
+#[test]
+fn dates_the_request_by_the_system_clock_unless_the_caller_gives_one() {
+    let kas = FakeKas::new(Answer::Release);
+    let before = now();
+
+    decrypt(&kas).expect("the object decrypts");
+
+    let claims = sent_claims(&kas);
+    let issued = claims["iat"].as_u64().expect("a time of issue");
+    assert!((before..=now()).contains(&issued), "issued at {issued}");
+    assert_eq!(claims["exp"].as_u64(), Some(issued + 60));
+}
+
+#[test]
+fn dates_the_request_by_the_clock_that_the_caller_gives() {
+    // A target that has no system clock, WebAssembly in a browser, has the host
+    // give the client the time.
+    let kas = FakeKas::new(Answer::Release);
+    let tdf = Tdf::parse(&fixture("hello.tdf")).expect("the object parses");
+    let client = client(&kas).with_clock(|| Some(1_700_000_000));
+
+    pollster::block_on(tdf.decrypt(&client)).expect("the object decrypts");
+
+    let claims = sent_claims(&kas);
+    assert_eq!(claims["iat"], 1_700_000_000);
+    assert_eq!(claims["exp"], 1_700_000_060);
+}
+
+#[test]
+fn sends_nothing_when_the_clock_gives_no_time() {
+    let kas = FakeKas::new(Answer::Release);
+    let tdf = Tdf::parse(&fixture("hello.tdf")).expect("the object parses");
+    let client = client(&kas).with_clock(|| None);
+
+    match pollster::block_on(tdf.decrypt(&client)) {
+        Err(Error::Kas(KasError::Protocol(message))) => {
+            assert!(message.contains("clock"), "{message}")
+        }
+        other => panic!("expected an error that names the clock, got {other:?}"),
+    }
+    assert!(kas.requests.borrow().is_empty(), "a request was sent");
+}
+
+/// A client that has no token to send, as one behind a relay that holds the
+/// caller's session and adds the token itself.
+fn decrypt_without_token_at(kas: &FakeKas, endpoint: &str) -> Result<Vec<u8>, Error> {
+    let tdf = Tdf::parse(&fixture("hello.tdf")).expect("the object parses");
+    let client = OpenTdfClient::without_token(kas, KasEndpoint::new(endpoint));
+    pollster::block_on(tdf.decrypt(&client))
+}
+
+#[test]
+fn sends_no_authorization_header_without_a_token() {
+    let kas = FakeKas::new(Answer::Release);
+
+    assert_eq!(
+        decrypt_without_token_at(&kas, "https://relay.example.test/api/opentdf")
+            .expect("the object decrypts"),
+        b"hello, ztdf\n"
+    );
+
+    let request = kas.only_request();
+    assert_eq!(header(&request, "Authorization"), None);
+    assert_eq!(header(&request, "Content-Type"), Some("application/json"));
+    assert_eq!(header(&request, "Connect-Protocol-Version"), Some("1"));
+    assert_eq!(request.headers.len(), 2, "{:?}", request.headers);
+}
+
+#[test]
+fn holds_a_request_without_a_token_back_from_plain_http_to_a_remote_host() {
+    // What the client sends in the token's place, a session cookie that its
+    // transport adds, and the key that the KAS releases are as much to protect.
+    for endpoint in [
+        "http://kas.example.test",
+        "http://10.0.0.1:8080/api/opentdf",
+        "http://[2001:db8::1]:8080",
+        "http://localhost.example.test",
+    ] {
+        let kas = FakeKas::new(Answer::Release);
+
+        match decrypt_without_token_at(&kas, endpoint) {
+            Err(Error::Kas(error @ KasError::InsecureEndpoint { .. })) => {
+                assert!(error.to_string().contains("https"), "{endpoint}: {error}")
+            }
+            other => panic!("{endpoint}: expected the request to be held back, got {other:?}"),
+        }
+        assert!(
+            kas.requests.borrow().is_empty(),
+            "{endpoint}: a request was sent"
+        );
+    }
+}
+
+#[test]
+fn sends_a_request_without_a_token_over_plain_http_to_the_local_machine() {
+    let kas = FakeKas::new(Answer::Release);
+
+    assert_eq!(
+        decrypt_without_token_at(&kas, "http://localhost:28080").expect("the object decrypts"),
+        b"hello, ztdf\n"
+    );
+
+    assert_eq!(header(&kas.only_request(), "Authorization"), None);
 }

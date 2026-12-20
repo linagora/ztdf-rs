@@ -250,6 +250,28 @@ fn a_plaintext_of_several_default_segments_decrypts() {
 }
 
 #[test]
+fn the_archive_is_written_into_a_buffer_of_its_own_size() {
+    // A buffer that grows by doubling holds, once the object is written, up to
+    // twice what the object takes. Where memory is never given back, as in
+    // WebAssembly, the peak of the memory is what the buffers have held: with
+    // the plaintext and the payload, five times the plaintext, where three are
+    // needed.
+    let plaintext = vec![0x5a_u8; 4 * TWO_MIB];
+    let tdf = encrypt(&plaintext);
+
+    let archive = tdf.to_bytes().expect("the archive is written");
+
+    assert!(archive.len() > plaintext.len());
+    let unused = archive.capacity() - archive.len();
+    assert!(
+        unused < archive.len() / 16,
+        "the archive of {} bytes was written into a buffer of {} bytes",
+        archive.len(),
+        archive.capacity()
+    );
+}
+
+#[test]
 fn the_attributes_are_recorded_in_the_policy_in_the_order_given() {
     let attributes = [attribute("beta"), attribute("alpha")];
     let tdf = encrypt_as(b"x", &attributes, TWO_MIB, None).expect("the object is written");

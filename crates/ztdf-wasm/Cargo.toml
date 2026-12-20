@@ -1,0 +1,42 @@
+[package]
+name = "ztdf-wasm"
+description = "WebAssembly package of the ztdf library, for browsers and Node.js"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# The package goes to npm, not to crates.io, and nothing is published yet.
+publish = false
+
+[lints]
+workspace = true
+
+# The cdylib is the module that wasm-bindgen turns into the package, the rlib
+# what the tests of tests/ link.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ztdf = { version = "0.0.0", path = "../ztdf" }
+
+# Everything that the WebAssembly build needs, and nothing that a native build
+# of the workspace has to compile: the crate is empty natively. wasm-bindgen is
+# held to the version of the command line tool that builds the package
+# (ci/wasm/pins.env), which ci/wasm/test-pins.sh checks.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "=0.3.107"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
+# No code of this crate uses it: its feature `wasm_js` turns on the backend of
+# the getrandom that the library draws its random bytes from, which on this
+# target has none without it.
+getrandom = { version = "0.4.4", features = ["wasm_js"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+base64 = "0.23.1"
+rand_core = "0.10.1"
+rawzip = "0.5.3"
+serde_json = "1.0.157"
+sha2 = "0.11.0"
+wasm-bindgen-test = "=0.3.80"
