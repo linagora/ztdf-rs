@@ -1,0 +1,36 @@
+{
+  "name": "@linagora/ztdf",
+  "version": "@VERSION@",
+  "description": "Encrypt and decrypt TDF objects of OpenTDF in browsers and Node.js, with the ztdf library compiled to WebAssembly.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/linagora/ztdf-rs.git"
+  },
+  "type": "module",
+  "sideEffects": ["./node.js"],
+  "types": "./ztdf.d.ts",
+  "exports": {
+    ".": {
+      "node": {
+        "types": "./node.d.ts",
+        "default": "./node.js"
+      },
+      "default": {
+        "types": "./ztdf.d.ts",
+        "default": "./ztdf.js"
+      }
+    },
+    "./ztdf_bg.wasm": "./ztdf_bg.wasm"
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "node.d.ts",
+    "node.js",
+    "ztdf.d.ts",
+    "ztdf.js",
+    "ztdf_bg.wasm",
+    "ztdf_bg.wasm.d.ts"
+  ]
+}

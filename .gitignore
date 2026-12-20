@@ -1,3 +1,4 @@
 /target
 /ci/interop/state/
 /ci/xtest/state/
+/ci/wasm/state/

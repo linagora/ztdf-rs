@@ -17,3 +17,16 @@ missing_docs = "warn"
 # build the dependencies with optimisations, even in tests.
 [profile.dev.package."*"]
 opt-level = 3
+
+# The WebAssembly package (ci/wasm/build.sh), on its own profile so that the
+# build of the command line tool is the release one. Speed over size: measured
+# on AES-GCM, opt-level "s" makes the module 17 percent smaller and the
+# encryption 2.5 times slower, and "z" 11 percent smaller and 7 times slower.
+# A panic aborts: there is no unwinding on this target, and the module's own
+# hook tells the calls that are pending (crates/ztdf-wasm/src/call.rs).
+[profile.wasm]
+inherits = "release"
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
