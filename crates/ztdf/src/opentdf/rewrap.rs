@@ -8,7 +8,6 @@ use serde::Deserialize;
 use serde_json::json;
 use sha1::Sha1;
 use sha2::Sha256;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::HttpResponse;
 use crate::{KasError, UnwrapRequest, UnwrappedKey};
@@ -50,10 +49,12 @@ fn base64url(bytes: &[u8]) -> String {
 /// The body of the rewrap request: a JSON object that holds a JWT, which
 /// carries the request. The platform does not check the JWT's signature when
 /// it does not enforce DPoP, but the token is signed with the session key all
-/// the same, as a KAS that does enforce it expects.
+/// the same, as a KAS that does enforce it expects. The token is dated
+/// `issued_at`, in seconds since 1970.
 pub(super) fn request_body(
     session: &SessionKey,
     request: &UnwrapRequest<'_>,
+    issued_at: u64,
 ) -> Result<Vec<u8>, KasError> {
     let key_access = request.key_access;
     let mut object = json!({
@@ -86,10 +87,6 @@ pub(super) fn request_body(
         }],
     });
 
-    let issued_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| KasError::protocol("the clock is set before 1970"))?
-        .as_secs();
     let header = base64url(br#"{"alg":"RS256","typ":"JWT"}"#);
     let claims = base64url(
         json!({

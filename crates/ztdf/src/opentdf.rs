@@ -205,15 +205,39 @@ pub trait HttpTransport {
     ) -> impl Future<Output = Result<HttpResponse, TransportError>>;
 }
 
+/// The system's clock, in seconds since 1970. It is none when the clock is set
+/// before 1970.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn system_clock() -> Option<u64> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_secs())
+}
+
+/// `wasm32-unknown-unknown` has no clock, and `SystemTime::now` panics there:
+/// the host gives the client one ([`OpenTdfClient::with_clock`]).
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn system_clock() -> Option<u64> {
+    None
+}
+
 /// A [`KeyAccessClient`] for an OpenTDF platform's KAS.
 ///
 /// It makes an RSA key pair when it first needs one, and uses it for every key
 /// it asks for. The KAS wraps each key it releases for the public half.
+///
+/// It dates each request by the system's clock. A target that has none, such as
+/// WebAssembly in a browser, gives the client another with
+/// [`with_clock`](Self::with_clock), and without one the client sends nothing.
 pub struct OpenTdfClient<T> {
     transport: T,
     endpoint: KasEndpoint,
     token: AccessToken,
     session: OnceLock<Result<SessionKey, String>>,
+    clock: fn() -> Option<u64>,
 }
 
 impl<T: HttpTransport> OpenTdfClient<T> {
@@ -224,7 +248,16 @@ impl<T: HttpTransport> OpenTdfClient<T> {
             endpoint,
             token,
             session: OnceLock::new(),
+            clock: system_clock,
         }
+    }
+
+    /// The same client, dating its requests by `clock`: the time in seconds
+    /// since 1970, or none when there is no time to give.
+    #[must_use]
+    pub fn with_clock(mut self, clock: fn() -> Option<u64>) -> Self {
+        self.clock = clock;
+        self
     }
 }
 
@@ -249,7 +282,13 @@ impl<T: HttpTransport> KeyAccessClient for OpenTdfClient<T> {
             .as_ref()
             .map_err(|reason| KasError::protocol(reason.clone()))?;
 
-        let body = rewrap::request_body(session, &request)?;
+        let issued_at = (self.clock)().ok_or_else(|| {
+            KasError::protocol(
+                "the client has no time to date its request by: the target has no clock, or \
+                 its clock is set before 1970 (OpenTdfClient::with_clock gives the client one)",
+            )
+        })?;
+        let body = rewrap::request_body(session, &request, issued_at)?;
         let http_request = HttpRequest {
             url: self.endpoint.rewrap_url(),
             headers: vec![
