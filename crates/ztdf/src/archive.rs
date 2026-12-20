@@ -84,9 +84,26 @@ impl<'a> Archive<'a> {
 /// timestamps are zero (the library needs no clock), and the 32-bit sizes and
 /// offsets give way to ZIP64 where they must. OpenTDF's Go, Java and JavaScript
 /// SDKs read it (docs/interop-notes.md, O20).
+///
+/// The archive is written into one buffer, made at the size that the archive
+/// takes, or a little more: a buffer that grows by doubling holds up to twice
+/// the archive once it is written, and where memory is never given back, as in
+/// WebAssembly, that is what the peak of the memory is made of.
 pub(crate) fn write(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, EncryptError> {
+    /// What an entry takes besides its data and its name, which the archive
+    /// writes twice: the local header, the data descriptor and the record of
+    /// the central directory, with their ZIP64 fields, at most.
+    const ENTRY_OVERHEAD: usize = 256;
+    /// What the end of the archive takes, with its ZIP64 records, at most.
+    const END_OVERHEAD: usize = 1024;
+
     let failed = |error: rawzip::Error| EncryptError::Archive(error.to_string());
-    let mut archive = ZipArchiveWriter::new(Vec::new());
+    let capacity = entries
+        .iter()
+        .map(|(name, data)| data.len() + 2 * name.len() + ENTRY_OVERHEAD)
+        .sum::<usize>()
+        + END_OVERHEAD;
+    let mut archive = ZipArchiveWriter::new(Vec::with_capacity(capacity));
     for (name, data) in entries {
         let (mut entry, config) = archive
             .new_file(name)
