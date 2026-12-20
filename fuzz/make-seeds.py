@@ -76,6 +76,20 @@ def main() -> int:
         two_segments = zipped.read("0.manifest.json")
     write("manifest", "two-segments", two_segments + b"\0")
 
+    # What a run did not find by itself, and the tool's summary once fell over
+    # on: two segments whose sizes, added, overflow. Coverage tells a fuzzer
+    # nothing of an overflow, so the input that it needs is a seed.
+    overflowing = json.loads(two_segments)
+    segments = overflowing["encryptionInformation"]["integrityInformation"]["segments"]
+    for segment in segments:
+        segment["segmentSize"] = 2**63
+        segment["encryptedSegmentSize"] = 2**63 + 28
+    write(
+        "manifest",
+        "sizes-that-overflow",
+        json.dumps(overflowing, separators=(",", ":")).encode() + b"\0",
+    )
+
     # The keys, as a PEM and as the DER that is in it.
     for path in sorted((fixtures / "keys").glob("*.pem")):
         text = path.read_text()
