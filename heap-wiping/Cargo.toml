@@ -1,0 +1,41 @@
+[package]
+name = "ztdf-heap-wiping"
+description = "Looks at the memory that the ztdf crate frees, for keys that were not wiped"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/linagora/ztdf-rs"
+publish = false
+
+# Not a member of the workspace: its allocator needs `unsafe` code, which the
+# workspace forbids, and that code is why the crate exists (docs/key-hygiene.md).
+[workspace]
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[dev-dependencies]
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "zeroize"] }
+base64 = "0.23.1"
+hkdf = "0.13.0"
+hmac = { version = "0.13.0", features = ["zeroize"] }
+pollster = "1.0.3"
+rand_core = "0.10.1"
+rsa = { version = "0.10.0", features = ["pkcs1v15"] }
+serde_json = "1.0.157"
+sha1 = "0.11.0"
+sha2 = { version = "0.11.0", features = ["zeroize"] }
+ztdf = { path = "../crates/ztdf" }
+
+[[test]]
+name = "freed_heap"
+harness = false
+
+# Cryptography is far too slow unoptimised, RSA key generation above all: build
+# the dependencies with optimisations, even in tests, as the workspace does.
+[profile.dev.package."*"]
+opt-level = 3
