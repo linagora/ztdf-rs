@@ -1,6 +1,6 @@
 //! `Tdf::encrypt` with a stand-in for the KAS: what the library writes is
 //! read back through a KAS that holds the key, and says what OpenTDF's SDKs
-//! agree on (docs/interop-notes.md, O1 to O21). The constants below are those
+//! agree on (docs/interop-notes.md, O1 to O23). The constants below are those
 //! observations, not what the code computes.
 
 mod support;
@@ -548,4 +548,198 @@ fn what_needs_no_key_passes_for_an_object_that_was_written_and_is_not_authentica
         .expect("an archive")
         .check_without_key()
         .expect("a changed ciphertext is not seen without the key");
+}
+
+// Elliptic curve keys.
+
+fn ec_key(kas: &support::EcKas) -> WrappingKey {
+    WrappingKey::from_pem(&kas.public_key_pem())
+        .expect("a public key")
+        .with_kid("e1")
+}
+
+fn decrypt_through(tdf: &Tdf, kas: &support::EcKas) -> Result<Vec<u8>, Error> {
+    pollster::block_on(tdf.decrypt(kas))
+}
+
+#[test]
+fn an_object_wrapped_for_an_elliptic_curve_key_decrypts_through_a_kas_that_holds_it() {
+    for kas in [support::EcKas::p256(), support::EcKas::p384()] {
+        let key = ec_key(kas);
+        let attributes = [attribute("alpha")];
+        let mut options = EncryptOptions::new(KAS_URL, &key);
+        options.attributes = &attributes;
+        options.segment_size = 16;
+        let plaintext: Vec<u8> = (0..40_u8).collect();
+
+        let tdf = Tdf::encrypt(&plaintext, &options).expect("the object is written");
+
+        assert_eq!(
+            decrypt_through(&through_bytes(&tdf), kas).expect("the object decrypts"),
+            plaintext,
+            "{}",
+            key.algorithm()
+        );
+    }
+}
+
+#[test]
+fn the_key_access_object_of_an_elliptic_curve_object_says_what_the_sdks_agree_on() {
+    // docs/interop-notes.md, O22: the type, the ephemeral key as a PEM public
+    // key, a wrapped key of 60 bytes (a nonce, the key and the tag), and the
+    // fields that the RSA objects have.
+    for (kas, spki_len) in [(support::EcKas::p256(), 91), (support::EcKas::p384(), 120)] {
+        let key = ec_key(kas);
+        let options = EncryptOptions::new(KAS_URL, &key);
+        let manifest = manifest_json(&Tdf::encrypt(b"x", &options).expect("the object is written"));
+
+        let key_access = manifest["encryptionInformation"]["keyAccess"][0]
+            .as_object()
+            .expect("an object");
+        let mut names: Vec<&str> = key_access.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "ephemeralPublicKey",
+                "kid",
+                "policyBinding",
+                "protocol",
+                "schemaVersion",
+                "type",
+                "url",
+                "wrappedKey"
+            ]
+        );
+        assert_eq!(key_access["type"], "ec-wrapped");
+        assert_eq!(key_access["kid"], "e1");
+        let wrapped = STANDARD
+            .decode(key_access["wrappedKey"].as_str().expect("text"))
+            .expect("base64");
+        assert_eq!(wrapped.len(), 60);
+
+        let pem = key_access["ephemeralPublicKey"].as_str().expect("text");
+        let lines: Vec<&str> = pem.lines().collect();
+        assert_eq!(lines.first(), Some(&"-----BEGIN PUBLIC KEY-----"));
+        assert_eq!(lines.last(), Some(&"-----END PUBLIC KEY-----"));
+        assert!(
+            pem.ends_with("-----END PUBLIC KEY-----\n"),
+            "a final newline"
+        );
+        assert!(
+            lines[1..lines.len() - 1]
+                .iter()
+                .all(|line| line.len() <= 64)
+        );
+        let der = STANDARD
+            .decode(lines[1..lines.len() - 1].concat())
+            .expect("base64");
+        assert_eq!(
+            der.len(),
+            spki_len,
+            "an uncompressed point in a SubjectPublicKeyInfo"
+        );
+    }
+}
+
+#[test]
+fn an_elliptic_curve_key_is_taken_as_a_public_key_or_a_certificate_and_says_its_curve() {
+    // What openssl computes: `openssl pkey -pubin -in KEY -outform DER |
+    // openssl dgst -sha256`, for a certificate through `openssl x509 -pubkey`.
+    for (key, certificate, curve, fingerprint) in [
+        (
+            "ec-p256.pub.pem",
+            "ec-p256.crt.pem",
+            "ec:secp256r1",
+            "e096cc4202c33546d510f304ce822364b628f1ce85f1257a0672011dc454d9e7",
+        ),
+        (
+            "ec-p384.pub.pem",
+            "ec-p384.crt.pem",
+            "ec:secp384r1",
+            "e6f9255473eabfa973fb2e8fea36e1b98dcf7694452093b35499e1f164053ea1",
+        ),
+    ] {
+        let bare = WrappingKey::from_pem(&key_fixture(key)).expect("a public key");
+        let held = WrappingKey::from_pem(&key_fixture(certificate)).expect("a certificate");
+
+        assert_eq!(bare.algorithm().to_string(), curve);
+        assert_eq!(held.algorithm().to_string(), curve);
+        assert_eq!(bare.fingerprint().to_string(), fingerprint, "{key}");
+        assert_eq!(held.fingerprint(), bare.fingerprint(), "{certificate}");
+    }
+}
+
+#[test]
+fn a_curve_that_objects_are_not_wrapped_for_is_refused_and_named() {
+    for (name, said) in [
+        ("ec-p521.pub.pem", "secp521r1"),
+        ("ec-secp256k1.pub.pem", "1.3.132.0.10"),
+    ] {
+        match WrappingKey::from_pem(&key_fixture(name)) {
+            Err(Error::Encrypt(EncryptError::UnsupportedKey(reason))) => {
+                assert!(reason.contains(said), "{name}: {reason}")
+            }
+            other => panic!("{name}: expected the curve to be refused, got {other:?}"),
+        }
+    }
+}
+
+/// The bytes that the writer draws before the ephemeral key: the payload key
+/// (32) and the policy's uuid (16), in the order that the top of `encrypt.rs`
+/// fixes.
+const BEFORE_THE_EPHEMERAL_KEY: usize = 32 + 16;
+
+#[test]
+fn an_ephemeral_key_that_is_no_key_is_drawn_again() {
+    // No private key is zero. 96 bytes of zeros are three draws on P-256 and two
+    // on P-384, and then the stream gives a key.
+    for kas in [support::EcKas::p256(), support::EcKas::p384()] {
+        let key = ec_key(kas);
+        let options = EncryptOptions::new(KAS_URL, &key);
+        let mut rng =
+            ScriptedRng::new(b"a source that stalls").with_zeros(BEFORE_THE_EPHEMERAL_KEY, 96);
+
+        let tdf = Tdf::encrypt_with_rng(&mut rng, b"hello, ztdf\n", &options)
+            .expect("the object is written");
+
+        assert_eq!(
+            decrypt_through(&through_bytes(&tdf), kas).expect("the object decrypts"),
+            b"hello, ztdf\n",
+            "{}",
+            key.algorithm()
+        );
+    }
+}
+
+#[test]
+fn a_source_that_gives_no_ephemeral_key_is_an_error_and_not_a_weak_key() {
+    for kas in [support::EcKas::p256(), support::EcKas::p384()] {
+        let key = ec_key(kas);
+        let options = EncryptOptions::new(KAS_URL, &key);
+        let mut rng =
+            ScriptedRng::new(b"a dead source").with_zeros(BEFORE_THE_EPHEMERAL_KEY, usize::MAX / 2);
+
+        match Tdf::encrypt_with_rng(&mut rng, b"x", &options) {
+            Err(Error::Encrypt(EncryptError::Random(_))) => {}
+            other => panic!(
+                "{}: expected an error for a source that gives only zeros, got {other:?}",
+                key.algorithm()
+            ),
+        }
+    }
+}
+
+#[test]
+fn an_object_wrapped_for_another_elliptic_curve_key_is_refused_by_the_kas() {
+    let other = WrappingKey::from_pem(&key_fixture("ec-p256.pub.pem"))
+        .expect("a public key")
+        .with_kid("e1");
+    let options = EncryptOptions::new(KAS_URL, &other);
+    let tdf = Tdf::encrypt(b"x", &options).expect("the object is written");
+
+    match decrypt_through(&through_bytes(&tdf), support::EcKas::p256()) {
+        Err(Error::Kas(ztdf::KasError::Refused { .. })) => {}
+        other => panic!("expected the KAS to refuse a key it did not wrap, got {other:?}"),
+    }
 }

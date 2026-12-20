@@ -17,6 +17,12 @@
 # for no token), and writes the object for the KAS of test.env (KASURL). The
 # algorithm of the key that it asks for is RSA 2048, unless
 #   ZTDF_KAS_ALGORITHM: names another (ec:secp256r1), as the suite's second pass does
+# or the key is not asked for, but read from a file, as the platform does not
+# give out all the keys that it holds (docs/interop-notes.md, K12):
+#   ZTDF_KAS_PUBLIC_KEY: the file, a PEM public key or certificate
+#   ZTDF_KAS_KEY_ID: the identifier that the KAS gave the key in the file, which
+#                    the object records: it is required with the file, and for
+#                    no other use
 #
 # Extended configuration of the suite (XT_WITH_*): the library honours
 # XT_WITH_MIME_TYPE and XT_WITH_ATTRIBUTES when it encrypts, XT_WITH_TARGET_MODE
@@ -159,9 +165,23 @@ authenticate() {
 if [[ "$command" == encrypt ]]; then
   # The KAS's public key is public: there is no token to get. The KAS's own
   # address is the one of test.env, which the object records; the platform is
-  # where the key is asked for.
+  # where the key is asked for, unless the key is in a file.
   # shellcheck disable=SC2154
-  args=(encrypt "$src" --output "$dst" --kas-url "$KASURL" --kas-endpoint "$PLATFORMURL")
+  args=(encrypt "$src" --output "$dst" --kas-url "$KASURL")
+  if [[ -n "${ZTDF_KAS_PUBLIC_KEY:-}" ]]; then
+    # A key from a file comes with the identifier that the KAS gave it, which the
+    # object records.
+    if [[ -z "${ZTDF_KAS_KEY_ID:-}" ]]; then
+      echo "ztdf does not write for ZTDF_KAS_PUBLIC_KEY without ZTDF_KAS_KEY_ID, the identifier that the KAS gave the key" >&2
+      exit 2
+    fi
+    args+=(--kas-public-key "$ZTDF_KAS_PUBLIC_KEY" --kas-key-id "$ZTDF_KAS_KEY_ID")
+  elif [[ -n "${ZTDF_KAS_KEY_ID:-}" ]]; then
+    echo "ztdf does not take ZTDF_KAS_KEY_ID without ZTDF_KAS_PUBLIC_KEY, the file that it is the identifier of" >&2
+    exit 2
+  else
+    args+=(--kas-endpoint "$PLATFORMURL")
+  fi
   if [[ -n "${XT_WITH_MIME_TYPE:-}" ]]; then
     args+=(--mime-type "$XT_WITH_MIME_TYPE")
   fi

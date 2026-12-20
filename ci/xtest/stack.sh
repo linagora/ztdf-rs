@@ -40,19 +40,31 @@ check_ports() {
   done
 }
 
-# The keys of the platform's KAS: RSA, kid r1, and EC, kid e1, under the names
-# that the suite looks for (PLATFORM_DIR, xtest/fixtures/kas.py). They protect
-# nothing but this stack.
+# The keys of the platform's KAS: RSA, kid r1, and EC, kid e1 (P-256) and e2
+# (P-384), under the names that the suite looks for (PLATFORM_DIR,
+# xtest/fixtures/kas.py). They protect nothing but this stack. The EC keys are
+# PKCS#8: the KAS cannot unwrap with a key of the registry that is SEC1, which
+# `openssl ecparam -genkey` writes (docs/interop-notes.md, K15). A state
+# directory that an older version of this script made holds the P-256 key as
+# SEC1: it is converted in place, and stays the same key.
 generate_keys() {
   mkdir -p "$keys"
   if [[ ! -f "$keys/kas-private.pem" || ! -f "$keys/kas-cert.pem" ]]; then
     openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$keys/kas-private.pem"
     openssl req -new -x509 -key "$keys/kas-private.pem" -subj "/CN=kas/O=OpenTDF" -days 365 -out "$keys/kas-cert.pem"
   fi
-  if [[ ! -f "$keys/kas-ec-private.pem" || ! -f "$keys/kas-ec-cert.pem" ]]; then
-    openssl ecparam -name prime256v1 -genkey -noout -out "$keys/kas-ec-private.pem"
-    openssl req -new -x509 -key "$keys/kas-ec-private.pem" -subj "/CN=kas-ec/O=OpenTDF" -days 365 -out "$keys/kas-ec-cert.pem"
-  fi
+  local name curve
+  for name in kas-ec:P-256 kas-ec384:P-384; do
+    curve=${name#*:}
+    name=${name%%:*}
+    if [[ ! -f "$keys/$name-private.pem" || ! -f "$keys/$name-cert.pem" ]]; then
+      openssl genpkey -algorithm EC -pkeyopt "ec_paramgen_curve:$curve" -out "$keys/$name-private.pem"
+      openssl req -new -x509 -key "$keys/$name-private.pem" -subj "/CN=$name/O=OpenTDF" -days 365 -out "$keys/$name-cert.pem"
+    elif grep -q 'BEGIN EC PRIVATE KEY' "$keys/$name-private.pem"; then
+      openssl pkcs8 -topk8 -nocrypt -in "$keys/$name-private.pem" -out "$keys/$name-private.pem.pkcs8"
+      mv "$keys/$name-private.pem.pkcs8" "$keys/$name-private.pem"
+    fi
+  done
   # The platform runs as another user in its container.
   chmod 644 "$keys"/*.pem
   if [[ ! -f "$state/root-key" ]]; then

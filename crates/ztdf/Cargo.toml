@@ -15,8 +15,12 @@ workspace = true
 [dependencies]
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "zeroize"] }
 base64 = "0.23.1"
+elliptic-curve = { version = "0.14.3", default-features = false, features = ["ecdh", "pem", "pkcs8"] }
 getrandom = { version = "0.4.4", features = ["sys_rng"] }
+hkdf = "0.13.0"
 hmac = { version = "0.13.0", features = ["zeroize"] }
+p256 = { version = "0.14.0", default-features = false, features = ["arithmetic", "ecdh", "pkcs8"] }
+p384 = { version = "0.14.0", default-features = false, features = ["arithmetic", "ecdh", "pkcs8"] }
 rand_core = "0.10.1"
 rawzip = "0.5.3"
 rsa = { version = "0.10.0", features = ["pkcs1v15"] }

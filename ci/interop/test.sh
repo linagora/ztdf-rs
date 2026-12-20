@@ -243,6 +243,19 @@ if ! "$ztdf" encrypt "$work/small.txt" --output "$work/written-from-file.tdf" --
 fi
 otdfctl_decrypts "otdfctl reads an object written for a key from a file" "$work/small.txt" "$work/written-from-file.tdf"
 
+# An elliptic curve key: the KAS's P-256 key, asked for by its algorithm. This KAS
+# keeps its keys on a file keyring and does not unwrap for a P-384 key
+# (docs/interop-notes.md, K16): that curve is tried against the stack of ci/xtest.
+write_object ec "$work/small.txt" --algorithm ec:secp256r1
+otdfctl_decrypts "otdfctl reads what ztdf wrote for a P-256 key" "$work/small.txt" "$work/written-ec.tdf"
+decrypts_to "ztdf reads what ztdf wrote for a P-256 key" "$work/small.txt" "$work/written-ec.tdf"
+ec_summary=$("$ztdf" inspect "$work/written-ec.tdf" 2>&1)
+if grep -q 'ec-wrapped' <<<"$ec_summary"; then
+  echo "ok: the object written for a P-256 key says that it is ec-wrapped"
+else
+  fail "the object written for a P-256 key does not say that it is ec-wrapped: $ec_summary"
+fi
+
 # An object written for an attribute that nobody holds is refused by the KAS,
 # whoever wrote it.
 write_object attribute "$work/small.txt" --attr "https://interop-$suffix.test/attr/level/value/secret"

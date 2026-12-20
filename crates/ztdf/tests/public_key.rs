@@ -77,6 +77,8 @@ fn header<'a>(request: &'a HttpRequest, name: &str) -> Option<&'a str> {
 
 const RSA_2048: KeyAlgorithm = KeyAlgorithm::Rsa { bits: 2048 };
 const RSA_4096: KeyAlgorithm = KeyAlgorithm::Rsa { bits: 4096 };
+const EC_P256: KeyAlgorithm = KeyAlgorithm::EcSecp256r1;
+const EC_P384: KeyAlgorithm = KeyAlgorithm::EcSecp384r1;
 
 fn fetch(
     stand_in: &StandIn,
@@ -242,6 +244,10 @@ fn a_key_of_another_algorithm_than_the_one_asked_for_is_refused() {
         ("rsa-4096.pub.pem", RSA_2048, "rsa:4096"),
         ("rsa-3072.pub.pem", RSA_2048, "rsa:3072"),
         ("rsa-2048.pub.pem", RSA_4096, "rsa:2048"),
+        ("ec-p256.pub.pem", EC_P384, "ec:secp256r1"),
+        ("ec-p384.pub.pem", EC_P256, "ec:secp384r1"),
+        ("rsa-2048.pub.pem", EC_P256, "rsa:2048"),
+        ("ec-p256.pub.pem", RSA_2048, "ec:secp256r1"),
     ] {
         let stand_in = StandIn::new(Answer::Key {
             pem: key_fixture(name),
@@ -279,7 +285,12 @@ fn a_key_that_the_kas_gives_no_identifier_for_is_not_written_for() {
 
 #[test]
 fn an_algorithm_is_written_and_read_as_the_kas_names_it() {
-    for (name, algorithm) in [("rsa:2048", RSA_2048), ("rsa:4096", RSA_4096)] {
+    for (name, algorithm) in [
+        ("rsa:2048", RSA_2048),
+        ("rsa:4096", RSA_4096),
+        ("ec:secp256r1", EC_P256),
+        ("ec:secp384r1", EC_P384),
+    ] {
         assert_eq!(algorithm.to_string(), name);
         assert_eq!(
             name.parse::<KeyAlgorithm>().expect("an algorithm"),
@@ -295,6 +306,7 @@ fn an_algorithm_is_written_and_read_as_the_kas_names_it() {
         "RSA:2048",
         "aes:256",
         "ec:",
+        "ec:secp521r1",
     ] {
         assert!(
             matches!(
@@ -371,5 +383,30 @@ fn fetches_a_key_over_https_or_plain_http_to_the_local_machine() {
         fetch(&stand_in, endpoint, RSA_2048).expect("the key is fetched");
 
         assert_eq!(stand_in.only_request().url, url);
+    }
+}
+
+#[test]
+fn fetches_an_elliptic_curve_key_as_a_public_key_or_as_a_certificate() {
+    // The platform answers an elliptic curve key as it holds it (docs/interop-notes.md,
+    // K12): a public key on a file keyring, a certificate where keys are registered
+    // from certificates.
+    for (name, algorithm) in [
+        ("ec-p256.pub.pem", EC_P256),
+        ("ec-p256.crt.pem", EC_P256),
+        ("ec-p384.pub.pem", EC_P384),
+        ("ec-p384.crt.pem", EC_P384),
+    ] {
+        let stand_in = StandIn::new(Answer::Key {
+            pem: key_fixture(name),
+            kid: "e1",
+        });
+
+        let key = fetch(&stand_in, RELAY, algorithm).expect("the key is fetched");
+
+        assert_eq!(key.algorithm(), algorithm, "{name}");
+        assert_eq!(key.kid(), Some("e1"));
+        let body: Value = serde_json::from_slice(&stand_in.only_request().body).expect("JSON");
+        assert_eq!(body, json!({"algorithm": algorithm.to_string()}));
     }
 }

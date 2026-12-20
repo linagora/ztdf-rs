@@ -240,6 +240,19 @@ cli ZTDF_KAS_ALGORITHM=ec:secp256r1 encrypt "$work/plain.txt" "$work/ec.tdf" ztd
 expect "encrypt asks the tool for the algorithm that the environment names" \
   test "$(tr '\n' ' ' <"$work/calls/ztdf.args")" = "encrypt $work/plain.txt --output $work/ec.tdf --kas-url http://platform.test:8080/kas --kas-endpoint http://platform.test:8080 --algorithm ec:secp256r1 "
 
+# Or the key comes from a file, with its identifier, and the platform is not asked
+# for it: that is how a key that the platform does not give out is used.
+cli ZTDF_KAS_PUBLIC_KEY=/keys/kas-ec384-cert.pem ZTDF_KAS_KEY_ID=e2 encrypt "$work/plain.txt" "$work/p384.tdf" ztdf
+expect "encrypt gives the tool the key file that the environment names, and its identifier" \
+  test "$(tr '\n' ' ' <"$work/calls/ztdf.args")" = "encrypt $work/plain.txt --output $work/p384.tdf --kas-url http://platform.test:8080/kas --kas-public-key /keys/kas-ec384-cert.pem --kas-key-id e2 "
+cli ZTDF_KAS_PUBLIC_KEY=/keys/kas-ec384-cert.pem encrypt "$work/plain.txt" "$work/p384.tdf" ztdf
+expect "encrypt refuses a key file without its identifier" test "$status" -eq 2
+expect "encrypt names the identifier that it wants with a key file" says ZTDF_KAS_KEY_ID err
+expect "encrypt does not go on with a key file that has no identifier" test ! -e "$work/calls/ztdf.args"
+cli ZTDF_KAS_KEY_ID=e2 encrypt "$work/plain.txt" "$work/p384.tdf" ztdf
+expect "encrypt does not take an identifier for a key that it asks the platform for" test "$status" -eq 2
+expect "encrypt names the key file that the identifier goes with" says ZTDF_KAS_PUBLIC_KEY err
+
 # What the library writes is TDF 4.3.0 and nothing older, and carries no
 # assertion: an option for anything else is refused, not ignored.
 cli XT_WITH_TARGET_MODE=4.3.0 encrypt "$work/plain.txt" "$work/mode.tdf" ztdf

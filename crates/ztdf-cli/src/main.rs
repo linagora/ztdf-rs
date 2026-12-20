@@ -72,9 +72,11 @@ struct Encrypt {
     kas_endpoint: Option<String>,
 
     /// The algorithm of the key to ask the KAS for, as the KAS names it:
-    /// rsa:2048, which is the default, or another size such as rsa:4096. What
-    /// the KAS answers depends on how it keeps its keys. It goes with
-    /// --kas-endpoint only: a key in a file says its own algorithm.
+    /// rsa:2048, which is the default, or another size such as rsa:4096, or
+    /// ec:secp256r1 or ec:secp384r1. What the KAS answers depends on how it
+    /// keeps its keys: a KAS may not give out some of its keys, and that key
+    /// is then read from a file. It goes with --kas-endpoint only: a key in a
+    /// file says its own algorithm.
     #[arg(long)]
     algorithm: Option<KeyAlgorithm>,
 

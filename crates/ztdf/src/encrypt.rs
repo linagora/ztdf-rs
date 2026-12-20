@@ -8,7 +8,9 @@
 //!
 //! The random bytes are drawn in a fixed order, so that a test can script them:
 //! the payload key (32 bytes), the policy's uuid (16), what wrapping the key
-//! takes (for an RSA key, the OAEP seed), then the IV of each segment (12).
+//! takes (for an RSA key, the OAEP seed; for an elliptic curve key, the
+//! ephemeral private key, as many bytes as the curve's field has, then the
+//! 12 bytes of the nonce), then the IV of each segment (12).
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;

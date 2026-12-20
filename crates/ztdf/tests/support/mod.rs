@@ -8,12 +8,15 @@ use std::convert::Infallible;
 use std::io::Write as _;
 use std::sync::OnceLock;
 
+use aes_gcm::aead::inout::InOutBuf;
+use aes_gcm::{AeadInOut, Aes256Gcm};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use elliptic_curve::Generate as _;
 use hmac::{Hmac, KeyInit, Mac};
 use rand_core::{TryCryptoRng, TryRng};
 use rawzip::{CompressionMethod, ZipArchive, ZipArchiveWriter};
-use rsa::pkcs8::{EncodePublicKey, LineEnding};
+use rsa::pkcs8::{DecodePublicKey as _, EncodePublicKey, LineEnding};
 use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
@@ -377,6 +380,8 @@ pub struct ScriptedRng {
     next_block: u64,
     block: [u8; 32],
     used: usize,
+    given: usize,
+    zeros: Option<(usize, usize)>,
 }
 
 impl ScriptedRng {
@@ -386,10 +391,28 @@ impl ScriptedRng {
             next_block: 0,
             block: [0; 32],
             used: 32,
+            given: 0,
+            zeros: None,
         }
     }
 
+    /// The same stream, but for `count` bytes of zeros after the first `after`
+    /// bytes, which take nothing of the stream: a source that goes dead for a
+    /// while, or for good.
+    #[must_use]
+    pub fn with_zeros(mut self, after: usize, count: usize) -> Self {
+        self.zeros = Some((after, count));
+        self
+    }
+
     fn byte(&mut self) -> u8 {
+        let position = self.given;
+        self.given += 1;
+        if let Some((after, count)) = self.zeros {
+            if position >= after && position - after < count {
+                return 0;
+            }
+        }
         if self.used == 32 {
             let mut hash = Sha256::new();
             hash.update(&self.seed);
@@ -427,3 +450,125 @@ impl TryRng for ScriptedRng {
 }
 
 impl TryCryptoRng for ScriptedRng {}
+
+/// A KAS that holds an elliptic curve key pair, as the platform's KAS does for
+/// an object that was wrapped for its key: it makes the key agreement with the
+/// object's ephemeral key, derives the key that wrapped the payload key (HKDF
+/// with SHA-256 and the salt SHA-256 of `TDF`), opens the wrapped key with it,
+/// and checks the policy binding, as `RsaKas` does. The derivation is that of
+/// docs/interop-notes.md, O22, which `tests/vectors.rs` holds against another
+/// implementation's.
+pub enum EcKas {
+    P256(p256::SecretKey),
+    P384(p384::SecretKey),
+}
+
+impl EcKas {
+    /// One key pair of each curve for all the tests of a binary.
+    pub fn p256() -> &'static EcKas {
+        static KAS: OnceLock<EcKas> = OnceLock::new();
+        KAS.get_or_init(|| {
+            EcKas::P256(
+                p256::SecretKey::try_generate_from_rng(&mut getrandom::SysRng).expect("a key pair"),
+            )
+        })
+    }
+
+    pub fn p384() -> &'static EcKas {
+        static KAS: OnceLock<EcKas> = OnceLock::new();
+        KAS.get_or_init(|| {
+            EcKas::P384(
+                p384::SecretKey::try_generate_from_rng(&mut getrandom::SysRng).expect("a key pair"),
+            )
+        })
+    }
+
+    /// The public key, as a PEM `PUBLIC KEY`.
+    pub fn public_key_pem(&self) -> String {
+        match self {
+            Self::P256(secret) => secret.public_key().to_public_key_pem(LineEnding::LF),
+            Self::P384(secret) => secret.public_key().to_public_key_pem(LineEnding::LF),
+        }
+        .expect("a PEM public key")
+    }
+
+    /// The key that wrapped the payload key, from the key agreement with
+    /// `ephemeral`, a PEM public key.
+    fn wrapping_key(&self, ephemeral: &str) -> Option<[u8; 32]> {
+        let shared: Vec<u8> = match self {
+            Self::P256(secret) => {
+                let ephemeral = p256::PublicKey::from_public_key_pem(ephemeral).ok()?;
+                p256::ecdh::diffie_hellman(secret.to_nonzero_scalar(), ephemeral.as_affine())
+                    .raw_secret_bytes()
+                    .to_vec()
+            }
+            Self::P384(secret) => {
+                let ephemeral = p384::PublicKey::from_public_key_pem(ephemeral).ok()?;
+                p384::ecdh::diffie_hellman(secret.to_nonzero_scalar(), ephemeral.as_affine())
+                    .raw_secret_bytes()
+                    .to_vec()
+            }
+        };
+        let salt = Sha256::digest(b"TDF");
+        let mut key = [0_u8; 32];
+        hkdf::Hkdf::<Sha256>::new(Some(&salt), &shared)
+            .expand(&[], &mut key)
+            .ok()?;
+        Some(key)
+    }
+}
+
+impl KeyAccessClient for EcKas {
+    async fn unwrap(&self, request: UnwrapRequest<'_>) -> Result<UnwrappedKey, KasError> {
+        let bad_request = || {
+            KasError::refused(
+                "invalid_argument: request error\nrpc error: code = InvalidArgument desc = bad request",
+            )
+        };
+        let key_access = request.key_access;
+        // The platform needs the identifier of the key for an object wrapped for
+        // an elliptic curve key, and the ephemeral key (docs/interop-notes.md,
+        // K14).
+        if key_access.kind != KeyAccessType::EcWrapped
+            || key_access.kid.as_deref().is_none_or(str::is_empty)
+        {
+            return Err(bad_request());
+        }
+        let ephemeral = key_access
+            .ephemeral_public_key
+            .as_deref()
+            .ok_or_else(bad_request)?;
+        let wrapping_key = self.wrapping_key(ephemeral).ok_or_else(bad_request)?;
+
+        // A 12 byte nonce, 32 bytes of ciphertext and the 16 byte tag.
+        let wrapped = STANDARD
+            .decode(&key_access.wrapped_key)
+            .map_err(|_| bad_request())?;
+        if wrapped.len() != 12 + 32 + 16 {
+            return Err(bad_request());
+        }
+        let (nonce, rest) = wrapped.split_at(12);
+        let (ciphertext, tag) = rest.split_at(32);
+        let cipher = Aes256Gcm::new(&aes_gcm::Key::<Aes256Gcm>::from(wrapping_key));
+        let mut key = vec![0_u8; 32];
+        cipher
+            .decrypt_inout_detached(
+                nonce.try_into().map_err(|_| bad_request())?,
+                b"",
+                InOutBuf::new(ciphertext, &mut key).map_err(|_| bad_request())?,
+                tag.try_into().map_err(|_| bad_request())?,
+            )
+            .map_err(|_| bad_request())?;
+
+        let mut mac = Hmac::<Sha256>::new_from_slice(&key).map_err(|_| bad_request())?;
+        mac.update(request.policy.as_bytes());
+        let digits = hex_encode(&mac.finalize().into_bytes());
+        let binding = STANDARD
+            .decode(&key_access.policy_binding.hash)
+            .map_err(|_| bad_request())?;
+        if binding != digits.as_bytes() {
+            return Err(bad_request());
+        }
+        Ok(UnwrappedKey::new(key))
+    }
+}

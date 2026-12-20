@@ -12,8 +12,10 @@ The random bytes. Block i of the stream is the SHA-256 of the seed followed by
 i as 8 bytes, big endian, and the stream is the blocks one after the other
 (support/mod.rs, ScriptedRng, makes the same). The library draws from it, in
 this order: the payload key (32 bytes), the policy's uuid (16), what wrapping the
-key takes (for an RSA key, the OAEP seed, 20 bytes), then the IV of each segment
-(12 bytes each).
+key takes (for an RSA key, the OAEP seed, 20 bytes; for an elliptic curve key,
+the ephemeral private key, as many bytes as the curve's field has, 32 or 48,
+then the 12 bytes of the nonce), then the IV of each segment (12 bytes each).
+The wrap of an elliptic curve key is the one of docs/interop-notes.md, O22.
 
 The keys are the public keys of tests/fixtures/keys: public data, and the
 private halves were thrown away, so that the wrapped key is checked as a
@@ -33,9 +35,11 @@ import os
 import sys
 import uuid
 
+from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEYS = os.path.join(HERE, "..", "fixtures", "keys")
@@ -109,10 +113,41 @@ def uuid_v4(raw: bytes) -> str:
     return str(uuid.UUID(bytes=bytes(raw)))
 
 
-def rsa_case(name: str, key_file: str, kid: str, plaintext: bytes, segment_size: int, attributes: list) -> dict:
+def load_public_key(path: str):
+    """The public key of a PEM file: a public key, or a certificate that holds it."""
+    pem = open(path, "rb").read()
+    if b"BEGIN CERTIFICATE" in pem:
+        return x509.load_pem_x509_certificate(pem).public_key()
+    return serialization.load_pem_public_key(pem)
+
+
+def wrap_rsa(public, key: bytes, stream: Stream) -> dict:
+    """The key access object's fields for a key wrapped for an RSA key."""
+    return {"type": "wrapped", "wrappedKey": b64(oaep_sha1_encrypt(public, key, stream.take(20)))}
+
+
+def wrap_ec(public, key: bytes, stream: Stream) -> dict:
+    """The fields for a key wrapped for an elliptic curve key, by the wrap of
+    docs/interop-notes.md, O22: the ephemeral private key, as many bytes as the
+    curve's field has, then the nonce, are drawn from the stream."""
+    size = (public.curve.key_size + 7) // 8
+    ephemeral = ec.derive_private_key(int.from_bytes(stream.take(size), "big"), public.curve)
+    shared = ephemeral.exchange(ec.ECDH(), public)
+    wrapping_key = HKDF(
+        algorithm=hashes.SHA256(), length=32, salt=hashlib.sha256(b"TDF").digest(), info=None
+    ).derive(shared)
+    nonce = stream.take(12)
+    wrapped = nonce + AESGCM(wrapping_key).encrypt(nonce, key, None)
+    ephemeral_pem = ephemeral.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    return {"type": "ec-wrapped", "wrappedKey": b64(wrapped), "ephemeralPublicKey": ephemeral_pem.decode()}
+
+
+def case(name: str, key_file: str, kid: str, plaintext: bytes, segment_size: int, attributes: list) -> dict:
     seed = f"ztdf vector {name}".encode()
     stream = Stream(seed)
-    public = serialization.load_pem_public_key(open(os.path.join(KEYS, key_file), "rb").read())
+    public = load_public_key(os.path.join(KEYS, key_file))
     kas_url = "https://kas.example.test/kas"
     mime_type = "text/plain"
 
@@ -125,7 +160,8 @@ def rsa_case(name: str, key_file: str, kid: str, plaintext: bytes, segment_size:
         separators=(",", ":"),
     )
     policy_b64 = b64(policy.encode())
-    wrapped = oaep_sha1_encrypt(public, key, stream.take(20))
+    wrap = wrap_rsa if isinstance(public, rsa.RSAPublicKey) else wrap_ec
+    wrapped = wrap(public, key, stream)
 
     cipher = AESGCM(key)
     payload = b""
@@ -160,13 +196,12 @@ def rsa_case(name: str, key_file: str, kid: str, plaintext: bytes, segment_size:
             "type": "split",
             "keyAccess": [
                 {
-                    "type": "wrapped",
                     "url": kas_url,
                     "protocol": "kas",
-                    "wrappedKey": b64(wrapped),
                     "policyBinding": {"alg": "HS256", "hash": b64(binding)},
                     "kid": kid,
                     "schemaVersion": "1.0",
+                    **wrapped,
                 }
             ],
             "method": {"algorithm": "AES-256-GCM", "iv": "", "isStreamable": True},
@@ -199,7 +234,7 @@ def main() -> None:
     check_oaep_against_openssl()
     text = b"hello, ztdf, written twice over: hello, ztdf\n"
     cases = [
-        rsa_case(
+        case(
             "rsa-2048",
             "rsa-2048.pub.pem",
             "r1",
@@ -207,7 +242,17 @@ def main() -> None:
             16,
             ["https://example.test/attr/level/value/secret", "https://example.test/attr/team/value/blue"],
         ),
-        rsa_case("rsa-4096-empty", "rsa-4096.pub.pem", "r4", b"", 2 * 1024 * 1024, []),
+        case("rsa-4096-empty", "rsa-4096.pub.pem", "r4", b"", 2 * 1024 * 1024, []),
+        case(
+            "ec-p256",
+            "ec-p256.pub.pem",
+            "e1",
+            text,
+            16,
+            ["https://example.test/attr/level/value/secret"],
+        ),
+        case("ec-p384", "ec-p384.crt.pem", "e2", text, 32, []),
+        case("ec-p256-empty", "ec-p256.crt.pem", "e1", b"", 2 * 1024 * 1024, []),
     ]
     json.dump({"cases": cases}, sys.stdout, indent=1)
     sys.stdout.write("\n")
