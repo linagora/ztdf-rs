@@ -513,3 +513,39 @@ fn what_is_not_a_public_key_or_a_certificate_is_refused() {
         }
     }
 }
+
+// What an object says without its key.
+
+#[test]
+fn what_needs_no_key_passes_for_an_object_that_was_written_and_is_not_authentication() {
+    // Its refusals, of the sizes and of a segment's hash, are the ones that
+    // `refusals.rs` pins: decrypting makes the same check first. What is left to
+    // show is what the check cannot see: the ciphertext, which only the key
+    // authenticates.
+    let plaintext: Vec<u8> = (0..40_u8).collect();
+    let tdf = encrypt_as(&plaintext, &[], 16, None).expect("the object is written");
+    tdf.check_without_key()
+        .expect("an object that was written passes");
+
+    let archive = tdf.to_bytes().expect("the archive is written");
+    let parts = entries(&archive);
+    let manifest = &parts
+        .iter()
+        .find(|(name, _)| name == "0.manifest.json")
+        .expect("a manifest")
+        .1;
+    let payload = &parts
+        .iter()
+        .find(|(name, _)| name == "0.payload")
+        .expect("a payload")
+        .1;
+
+    // A byte of the first segment's ciphertext, after its 12 byte IV.
+    let mut changed = payload.clone();
+    changed[12] ^= 1;
+    let repacked = support::zip_of(&[("0.payload", &changed), ("0.manifest.json", manifest)]);
+    Tdf::parse(&repacked)
+        .expect("an archive")
+        .check_without_key()
+        .expect("a changed ciphertext is not seen without the key");
+}

@@ -2,7 +2,7 @@
 
 A Rust implementation of the client side of the Zero Trust Data Format (ZTDF), compiled to WebAssembly for browsers and Node.js, with a command line tool. The objects it writes open with OpenTDF's SDKs, and the objects they write open with it.
 
-**Status:** the first feature works. The command line tool decrypts the TDF 4.3.0 objects that OpenTDF's SDKs write, through the KAS of an OpenTDF platform: CI runs OpenTDF's cross-SDK test suite with the library as one more SDK, against the Go, Java and JavaScript SDKs ([docs/cross-sdk-suite.md](docs/cross-sdk-suite.md)). The library and the command line tool also write TDF 4.3.0 objects, wrapped for an RSA key of the KAS. The other key types and the WebAssembly package are still to come. Nothing is published yet.
+**Status:** the first feature works. The command line tool decrypts the TDF 4.3.0 objects that OpenTDF's SDKs write, through the KAS of an OpenTDF platform: CI runs OpenTDF's cross-SDK test suite with the library as one more SDK, against the Go, Java and JavaScript SDKs ([docs/cross-sdk-suite.md](docs/cross-sdk-suite.md)). The library and the command line tool also write TDF 4.3.0 objects, wrapped for an RSA key of the KAS, and the tool inspects objects. The other key types and the WebAssembly package are still to come. Nothing is published yet.
 
 ## Goals
 
@@ -51,6 +51,14 @@ ztdf encrypt document.pdf --kas-url https://platform.example.com/kas \
 - The object is TDF 4.3.0, for one KAS and one RSA key of 2048 bits or more, wrapped with RSAES-OAEP. OAEP uses SHA-1 because the KAS fails every other hash (docs/interop-notes.md, O7); that does not weaken it, as OAEP does not depend on the collision resistance that SHA-1 lacks. The segments are of 2 MiB (`--segment-size`), with an HS256 root signature and GMAC segment hashes: there is no option for the integrity algorithms, because a root signature of the GMAC kind can be forged without the key, and OpenTDF's readers refuse it. It is written next to the file, with `.tdf` added, unless `--output` says where.
 - `--attr` records attribute values, as fully qualified names, in the object's policy, as they are given: the grants of the attributes are not consulted, and the key is wrapped for the KAS named here. An attribute that is granted to another KAS needs the key of that KAS, which this version does not look up.
 - A plaintext of more than 2 GiB less 64 MiB, which is 2,080,374,784 bytes, is refused for now. Beyond that, the archive could hold a size or an offset of 2 GiB or more as a plain 32-bit number, which readers that read it as signed take for negative, as the Java SDK's releases do: the suite calls the remedy, ZIP64 from 2 GiB, `zip64-at-2gib`. It comes with streaming (linagora/dcs-onlyoffice#302). The 64 MiB leave room for the manifest and the segments' IVs and tags.
+
+## Inspecting an object
+
+```sh
+ztdf inspect document.pdf.tdf          # or --json
+```
+
+It says what the object holds: its schema version, key access objects, policy and attributes, segments, assertions. It checks what needs no key, that the segments' sizes add up to the payload and that each segment's hash is the tag that ends it, and says which checks wait for the KAS: the policy binding, the root signature and the segments' content, which decrypting makes. Nothing secret is shown.
 
 ## Building and testing
 

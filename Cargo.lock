@@ -1083,8 +1083,11 @@ dependencies = [
 name = "ztdf-cli"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "clap",
  "pollster",
+ "serde",
+ "serde_json",
  "ureq",
  "ztdf",
 ]

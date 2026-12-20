@@ -59,8 +59,9 @@ ztdf_encrypt() {
 
 # edit_object IN OUT WHAT [PATH VALUE] repacks an object, changed. WHAT is
 # `manifest`, which sets the manifest's field at PATH (dots, and numbers for
-# lists) to VALUE, or `payload`, which flips a bit in the middle of the
-# payload. The Zip archive stays valid: only the object is changed.
+# lists) to VALUE, `payload`, which flips a bit in the middle of the payload,
+# or `tag`, which flips one in the tag that ends it. The Zip archive stays
+# valid: only the object is changed.
 edit_object() {
   python3 -I - "$@" <<'PY'
 import json, sys, zipfile
@@ -79,7 +80,9 @@ if what == "manifest":
     parts["0.manifest.json"] = json.dumps(manifest).encode()
 else:
     payload = bytearray(parts["0.payload"])
-    payload[len(payload) // 2] ^= 1
+    # `tag` flips a bit of the last byte, which is in the tag that ends the last
+    # segment: what the manifest's hash of that segment is compared with.
+    payload[-1 if what == "tag" else len(payload) // 2] ^= 1
     parts["0.payload"] = bytes(payload)
 with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as archive:
     for name in ("0.payload", "0.manifest.json"):
@@ -262,6 +265,37 @@ refuses_to_write "a name that is not an algorithm" "rsa:2048" \
 # What the library writes is checked by decrypting, whoever wrote the changes.
 edit_object "$work/written-three-segments.tdf" "$work/written-body.tdf" payload
 is_refused "an object that ztdf wrote, whose ciphertext was changed" "$work/written-body.tdf" "does not authenticate"
+
+# `ztdf inspect` says what an object holds, and what can be checked without its key.
+if ! "$ztdf" inspect "$work/written-three-segments.tdf" >"$work/inspect.out" 2>"$work/inspect.err"; then
+  fail "inspect refused an object that ztdf wrote: $(cat "$work/inspect.err")"
+elif ! grep -q 'schema version: 4.3.0' "$work/inspect.out" || ! grep -q 'kid r1' "$work/inspect.out" ||
+  ! grep -q '3 segments' "$work/inspect.out" || ! grep -q 'checks that need no key: passed' "$work/inspect.out"; then
+  fail "inspect did not say what the object holds: $(cat "$work/inspect.out")"
+else
+  echo "ok: inspect says what an object holds"
+fi
+"$ztdf" inspect "$work/small.tdf" --json >"$work/inspect.json" 2>"$work/inspect-json.err" || true
+if python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d["schemaVersion"] == "4.3.0" and len(d["keyAccess"]) == 1' "$work/inspect.json" 2>/dev/null; then
+  echo "ok: inspect --json describes an object that otdfctl wrote"
+else
+  fail "inspect --json did not describe the object that otdfctl wrote"
+fi
+# Without the key, a change of the ciphertext cannot be seen (decrypting sees it),
+# but a change of the tag that a segment's hash is compared with can.
+edit_object "$work/written-three-segments.tdf" "$work/written-changed.tdf" tag
+if "$ztdf" inspect "$work/written-changed.tdf" >"$work/inspect-changed.out" 2>&1; then
+  fail "inspect passed an object whose last segment's tag was changed"
+elif ! grep -q 'segment 2' "$work/inspect-changed.out"; then
+  fail "inspect refused a changed object for another reason: $(cat "$work/inspect-changed.out")"
+else
+  echo "ok: inspect refuses an object whose last segment's tag was changed"
+fi
+if "$ztdf" inspect "$work/written-body.tdf" >/dev/null 2>&1; then
+  echo "ok: inspect does not claim to see a change of the ciphertext"
+else
+  fail "inspect refused an object whose ciphertext was changed, which only the key can tell"
+fi
 
 if ((failures > 0)); then
   echo "$failures check(s) failed." >&2

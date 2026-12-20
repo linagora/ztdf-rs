@@ -1,6 +1,7 @@
-//! The `ztdf` command line tool: writes and reads ZTDF objects, interoperable
-//! with OpenTDF.
+//! The `ztdf` command line tool: writes, reads and inspects ZTDF objects,
+//! interoperable with OpenTDF.
 
+mod inspect;
 mod transport;
 
 use std::ffi::OsString;
@@ -12,9 +13,10 @@ use clap::{Args, Parser, Subcommand};
 use ztdf::opentdf::{AccessToken, KasEndpoint, OpenTdfClient, OpenTdfPublicKeys};
 use ztdf::{EncryptOptions, KeyAlgorithm, Tdf, WrappingKey};
 
+use crate::inspect::Summary;
 use crate::transport::UreqTransport;
 
-/// Writes and reads ZTDF objects, interoperable with OpenTDF.
+/// Writes, reads and inspects ZTDF objects, interoperable with OpenTDF.
 #[derive(Parser)]
 #[command(name = "ztdf", version)]
 struct Cli {
@@ -37,6 +39,12 @@ enum Command {
     /// No plaintext is written unless the policy binding and every segment of
     /// the object check out.
     Decrypt(Decrypt),
+    /// Says what a TDF object holds, and checks what needs no key.
+    ///
+    /// Nothing secret is shown. The checks that need the key, from the KAS, are
+    /// the policy binding, the root signature and the segments: decrypting makes
+    /// them.
+    Inspect(Inspect),
 }
 
 #[derive(Args)]
@@ -121,11 +129,22 @@ struct Decrypt {
     token_env: String,
 }
 
+#[derive(Args)]
+struct Inspect {
+    /// The TDF object to look at.
+    file: PathBuf,
+
+    /// Print the summary as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Encrypt(arguments) => encrypt(&arguments),
         Command::Decrypt(arguments) => decrypt(&arguments),
+        Command::Inspect(arguments) => inspect(&arguments),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -268,5 +287,23 @@ fn decrypt(arguments: &Decrypt) -> Result<(), String> {
             .lock()
             .write_all(&plaintext)
             .map_err(|error| format!("cannot write to the standard output: {error}")),
+    }
+}
+
+fn inspect(arguments: &Inspect) -> Result<(), String> {
+    let archive = std::fs::read(&arguments.file)
+        .map_err(|error| format!("cannot read {}: {error}", arguments.file.display()))?;
+    let tdf = Tdf::parse(&archive).map_err(|error| error.to_string())?;
+
+    let summary = Summary::of(&tdf);
+    let shown = if arguments.json {
+        summary.json()
+    } else {
+        summary.text()
+    };
+    println!("{}", shown.trim_end());
+    match summary.failure() {
+        Some(failure) => Err(failure.to_owned()),
+        None => Ok(()),
     }
 }

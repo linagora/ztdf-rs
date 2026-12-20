@@ -67,6 +67,30 @@ impl Tdf {
         &self.manifest
     }
 
+    /// Checks what the object can tell without its key, and asks no KAS: that
+    /// the sizes of the segments account for the payload exactly, and that the
+    /// hash of each segment is the tag that ends it.
+    ///
+    /// Passing is not authentication. The policy binding, the root signature
+    /// and the segments themselves need the key, and [`Tdf::decrypt`] checks
+    /// them.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Integrity`], with the segment at fault when there is one.
+    pub fn check_without_key(&self) -> Result<(), Error> {
+        self.layout().map(|_| ())
+    }
+
+    /// Where each segment is, and the segments' hashes, once the layout has
+    /// been checked: what an object tells without its key.
+    fn layout(&self) -> Result<(Vec<payload::Span>, Vec<u8>), Error> {
+        let info = &self.manifest.encryption_information.integrity_information;
+        let spans = payload::spans(info, self.payload.len())?;
+        let hashes = payload::checked_hashes(info, &self.payload, &spans)?;
+        Ok((spans, hashes))
+    }
+
     /// Decrypts the payload, with the key that `kas` releases.
     ///
     /// # Errors
@@ -79,8 +103,7 @@ impl Tdf {
 
         // What the object can tell without its key comes first: a damaged
         // object never reaches the KAS.
-        let spans = payload::spans(&info.integrity_information, self.payload.len())?;
-        let hashes = payload::checked_hashes(&info.integrity_information, &self.payload, &spans)?;
+        let (spans, hashes) = self.layout()?;
 
         let key = kas
             .unwrap(UnwrapRequest {
