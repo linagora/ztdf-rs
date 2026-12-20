@@ -90,6 +90,17 @@ for setting in 'inherits = "release"' 'opt-level = 3' 'lto = true' 'codegen-unit
   fi
 done
 
+# The job that builds the package runs on the host that the pins name: cargo
+# puts the host into the hash of each crate, so the same bytes are promised
+# there and nowhere else, and a `-latest` that moves would change them.
+runner=$(awk '/^  wasm:$/ { found = 1; next } /^  [a-z-]+:$/ { found = 0 } found && $1 == "runs-on:" { print $2; exit }' \
+  "$root/.github/workflows/ci.yml")
+if [[ -n "$runner" && "$runner" == "$(pin WASM_RUNNER)" ]]; then
+  pass "the job wasm of the workflow runs on $runner, the host of the pins"
+else
+  fail "the job wasm of the workflow runs on '${runner:-nothing}', and the pins say $(pin WASM_RUNNER)"
+fi
+
 if ((failures > 0)); then
   echo "$failures check(s) failed." >&2
   exit 1

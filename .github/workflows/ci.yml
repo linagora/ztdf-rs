@@ -20,6 +20,8 @@ jobs:
       - run: cargo test --workspace --locked
       - name: Test the cross-SDK suite job offline
         run: ci/xtest/test-offline.sh
+      - name: Test the WebAssembly package job offline
+        run: ci/wasm/test-offline.sh
 
   msrv:
     name: Minimum supported Rust version
@@ -43,12 +45,67 @@ jobs:
         run: ci/interop/stack.sh up
       - name: Decrypt objects that OpenTDF's tool wrote
         run: ci/interop/test.sh
+      # The WebAssembly package against the same platform, in Node.js, in both
+      # directions. Its pins are the ones of the job that builds it for good.
+      - name: Read the pins of the WebAssembly package
+        run: grep -E '^[A-Z_]+=' ci/wasm/pins.env >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Build the WebAssembly package
+        run: |
+          ci/wasm/install.sh
+          ci/wasm/build.sh
+      - name: Decrypt and encrypt with the WebAssembly package
+        run: ci/wasm/test-interop.sh
       - name: Show the platform's logs
         if: failure()
         run: ci/interop/stack.sh logs --tail 200
       - name: Stop the platform
         if: always()
         run: ci/interop/stack.sh down
+
+  # The WebAssembly package of crates/ztdf-wasm, built with the tools that
+  # ci/wasm/pins.env pins, on the host that it pins: cargo puts the host into
+  # the hash of each crate, so the same bytes are promised on that kind of
+  # machine only, and ci/wasm/test-pins.sh checks that this job runs on it. It
+  # runs the module's tests in Node.js and in Chrome and Firefox, as a page and
+  # as a worker, builds the package twice from the same commit and compares the
+  # builds, installs it in a project, and loads a page that uses it under a
+  # content security policy. docs/wasm-package.md says what each is for, and how
+  # to check a build.
+  wasm:
+    name: WebAssembly package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the pins
+        run: grep -E '^[A-Z_]+=' ci/wasm/pins.env >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install the toolchain and the tools of wasm-bindgen
+        run: ci/wasm/install.sh
+      - name: Check the lints of the WebAssembly crate
+        run: |
+          rustup toolchain install stable --profile minimal -c clippy -t wasm32-unknown-unknown
+          cargo +stable clippy -p ztdf-wasm --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
+      - name: Run the module's tests in Node.js and in the browsers
+        run: ci/wasm/test-module.sh
+      - name: Build the package twice, and compare the builds
+        run: ci/wasm/reproduce.sh
+      - name: Install the package in a project and use it
+        run: ci/wasm/test-package.sh
+      - name: Load a page that uses the package under a content security policy
+        run: ci/wasm/test-csp.sh
+      - name: Keep the package
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-package
+          path: target/wasm-package/
+          if-no-files-found: ignore
 
   # OpenTDF's own cross-SDK test suite, with the library plugged in as an SDK.
   # Every version that it runs with is in ci/xtest/pins.env, which the first step
