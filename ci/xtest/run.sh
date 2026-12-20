@@ -10,8 +10,9 @@
 #                    the library: when it fails, the platform or the suite's
 #                    setup is at fault, and so would be any pair.
 #   run.sh pairs     the core tests with the library decrypting what the go,
-#                    java and js SDKs encrypt; then check-report.py reads the
-#                    report, so that a green that ran nothing fails.
+#                    java and js SDKs encrypt, and encrypting what they
+#                    decrypt, and itself with itself; then check-report.py
+#                    reads the report, so that a green that ran nothing fails.
 #   run.sh all       control, then pairs. A control that fails stops it.
 #
 # Anything after `control` or `pairs` goes to pytest, to run one test or one
@@ -124,7 +125,7 @@ pairs() {
     checked=0
   fi
   pytest pairs -m core --focus ztdf \
-    --sdks-encrypt "$go_sdk $java_sdk $js_sdk" --sdks-decrypt "$ztdf_sdk" \
+    --sdks-encrypt "$go_sdk $java_sdk $js_sdk $ztdf_sdk" --sdks-decrypt "$go_sdk $java_sdk $js_sdk $ztdf_sdk" \
     ${deselect[@]+"${deselect[@]}"} ${selection[@]+"${selection[@]}"}
   if ((checked)); then
     check_report pairs "$ztdf_sdk" "$XTEST_MIN_PASSED_PAIRS" \

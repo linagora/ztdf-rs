@@ -190,6 +190,18 @@ class CheckReport(unittest.TestCase):
         status, _, err = self.check(cases)
         self.assertFails(status, err, "hexless", "test_other")
 
+    def test_a_skip_that_names_another_sdk_is_not_the_librarys(self):
+        # The library encrypts too, so a cell can skip because the SDK that
+        # decrypts lacks a feature, whatever the library declares or leaves out.
+        cases = healthy() + [
+            cell("test_tdfs", "test_other", "skip", reason="go@v0.42.0 sdk doesn't yet support [hexless]"),
+            cell("test_tdfs", "test_another", "skip", reason="go@v0.42.0 sdk doesn't yet support [multikao]"),
+        ]
+        status, out, err = self.check(cases)
+        self.assertEqual(status, 0, err)
+        self.assertIn("go@v0.42.0 sdk doesn't yet support [multikao]", out)
+        self.assertNotIn("several key access objects are refused", out)
+
     def test_the_cases_of_a_test_are_told_apart_by_their_parameters(self):
         # One of the two cells that show zip64-offset-bounds is missing: of the
         # three cells of the test, only the other ones passed.

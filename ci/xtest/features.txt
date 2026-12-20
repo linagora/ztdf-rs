@@ -1,6 +1,11 @@
-# The features that the library declares to OpenTDF's cross-SDK suite, as a
-# decrypting SDK: `cli.sh supports FEATURE` answers yes for the ones listed
-# here, and no for every other.
+# The features that the library declares to OpenTDF's cross-SDK suite, as an SDK
+# that decrypts and encrypts: `cli.sh supports FEATURE` answers yes for the ones
+# listed here, and no for every other.
+#
+# `hexless` says more as an encrypting SDK than as a decrypting one: the suite
+# expects an encrypting SDK that declares it, and that does not declare
+# `hexaflexible`, to write TDF 4.3.0 by default, and one that does not declare
+# it to write 4.2.2 (test_tdfs.py::test_tdf_roundtrip). The library writes 4.3.0.
 #
 # A feature is declared only when the tests that show it pass: the third column
 # names them, and how many of them must have passed, in the report of a run
@@ -8,7 +13,7 @@
 # its tests pass; docs/cross-sdk-suite.md lists what is not declared, and why.
 #
 # FEATURE | TESTS THAT SHOW IT (the start of a pytest node id) | PASSED AT LEAST
-hexless | test_tdfs.py::test_tdf_spec_target_430 | 3
+hexless | test_tdfs.py::test_tdf_spec_target_430, test_tdfs.py::test_tdf_roundtrip | 10
 chunky | test_tdfs.py::test_chunky_roundtrip | 3
 reject_empty_key_access | test_empty_key_access.py::test_empty_key_access_is_refused | 2
 zip64-offset-bounds | test_zip_conformance.py::test_malformed_zip_never_yields_wrong_plaintext~locator_offset_int64, test_zip_conformance.py::test_malformed_zip_never_yields_wrong_plaintext~directory_offset_int64 | 2
