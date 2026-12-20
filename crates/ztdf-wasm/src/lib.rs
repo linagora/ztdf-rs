@@ -64,9 +64,30 @@ async fn wrapping_key(options: &JsValue) -> Result<WrappingKey, JsValue> {
     }
 }
 
+/// The most plaintext that a call to `encrypt` takes, in bytes. A call holds
+/// its input, the object that it makes and the work between them in the memory
+/// of the module, which is 4 GiB at most: until the streaming interface takes
+/// the limit away, a call that asks for more is refused.
+const MOST_TO_ENCRYPT: usize = 256 << 20;
+
+/// The most that a call to `decrypt` takes of an object, in bytes: what a
+/// plaintext of the most for `encrypt` comes to once it is encrypted, with an
+/// eighth more for the segments that are small.
+const MOST_TO_DECRYPT: usize = MOST_TO_ENCRYPT + MOST_TO_ENCRYPT / 8;
+
+/// The bytes that the caller hands over, copied into the memory of the module,
+/// if there are no more than `limit`: the copy is not made for more.
+fn take_bytes(value: &JsValue, what: &str, limit: usize) -> Result<Vec<u8>, JsValue> {
+    let bytes = options::bytes(value, what)?;
+    if bytes.length() as usize > limit {
+        return Err(error::too_large(what, limit));
+    }
+    Ok(bytes.to_vec())
+}
+
 async fn encrypt_plaintext(plaintext: JsValue, options: JsValue) -> Result<JsValue, JsValue> {
     let options = options::object(&options)?;
-    let plaintext = options::bytes(&plaintext, "the plaintext")?.to_vec();
+    let plaintext = take_bytes(&plaintext, "the plaintext", MOST_TO_ENCRYPT)?;
     let kas_url = options::required_string(options, "kasUrl")?;
     let attributes = options::strings(options, "attributes")?.unwrap_or_default();
     let mime_type = options::string(options, "mimeType")?;
@@ -104,7 +125,7 @@ pub fn encrypt(
 
 async fn decrypt_object(object: JsValue, options: JsValue) -> Result<JsValue, JsValue> {
     let options = options::object(&options)?;
-    let object = options::bytes(&object, "the object")?.to_vec();
+    let object = take_bytes(&object, "the object", MOST_TO_DECRYPT)?;
     let client = Client::from_options(options)?;
 
     let tdf = Tdf::parse(&object).map_err(|error| error::from_library(&error))?;

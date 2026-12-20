@@ -122,5 +122,7 @@ export interface ZtdfError extends Error {
   code: ZtdfErrorCode;
   /** Which check failed, when `code` is `integrity`. */
   kind?: ZtdfIntegrityKind;
+  /** The most bytes that a call takes, when `code` is `too_large`. */
+  limit?: number;
 }
 "#;

@@ -38,9 +38,20 @@ pub(crate) fn panicked(panic: &str) -> JsValue {
     )
 }
 
-fn set(error: &JsError, name: &str, value: &JsValue) {
-    // The error is a plain object that this function has just made: setting a
-    // field of it cannot fail.
+/// A `ZtdfError` for an input above what a call takes: `limit` is the most
+/// that it takes, in bytes.
+pub(crate) fn too_large(what: &str, limit: usize) -> JsValue {
+    let error = failure(
+        "too_large",
+        &format!("{what} is above the {} MiB that a call takes", limit >> 20),
+    );
+    set(&error, "limit", &(limit as f64).into());
+    error
+}
+
+fn set(error: &JsValue, name: &str, value: &JsValue) {
+    // The error is a plain object that the caller of this function has just
+    // made: setting a field of it cannot fail.
     let _ = Reflect::set(error, &name.into(), value);
 }
 
@@ -77,7 +88,10 @@ pub(crate) fn from_library(error: &Error) -> JsValue {
             Integrity::AssertionBinding { .. } => "assertionBinding",
             _ => "other",
         };
-        let _ = Reflect::set(&value, &"kind".into(), &kind.into());
+        set(&value, "kind", &kind.into());
+    }
+    if let Error::Encrypt(EncryptError::TooLarge { limit }) = error {
+        set(&value, "limit", &(*limit as f64).into());
     }
     value
 }

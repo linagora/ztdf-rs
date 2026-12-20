@@ -4,7 +4,7 @@
 //! Each test file is a module of its own, with its own instance of the
 //! package: what a file does not use of this one is no failing of it.
 
-use js_sys::{Function, Object, Promise, Reflect, Uint8Array};
+use js_sys::{ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array, WebAssembly};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
@@ -113,6 +113,17 @@ pub fn options_with(kas: &JsValue, more: &[(&str, JsValue)]) -> JsValue {
     fields.retain(|(name, _)| !more.iter().any(|(other, _)| other == name));
     fields.extend(more.iter().map(|(name, value)| (*name, value.clone())));
     object(&fields)
+}
+
+pub const MIB: u32 = 1 << 20;
+
+/// The size of the module's memory, in bytes. It never shrinks.
+pub fn memory_bytes() -> u32 {
+    wasm_bindgen::memory()
+        .unchecked_into::<WebAssembly::Memory>()
+        .buffer()
+        .unchecked_into::<ArrayBuffer>()
+        .byte_length()
 }
 
 pub const HELLO: &[u8] = b"hello, ztdf\n";
