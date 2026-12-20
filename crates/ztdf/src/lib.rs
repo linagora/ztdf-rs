@@ -52,7 +52,9 @@ mod wrap;
 
 pub use encrypt::EncryptOptions;
 pub use error::{EncryptError, Error, Integrity, Unsupported};
-pub use kas::{KasError, KeyAccessClient, UnwrapRequest, UnwrappedKey};
+pub use kas::{
+    KasError, KeyAccessClient, PublicKeyAnswer, PublicKeyClient, UnwrapRequest, UnwrappedKey,
+};
 pub use manifest::{
     EncryptionInformation, IntegrityInformation, KeyAccess, KeyAccessType, Manifest, Method,
     Payload, PolicyBinding, RootSignature, Segment,

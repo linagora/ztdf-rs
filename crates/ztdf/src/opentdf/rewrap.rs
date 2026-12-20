@@ -187,7 +187,7 @@ pub(super) fn read_response(
 /// An answer with an error status: a Connect error, whose code and message say
 /// why. A status of the 4xx class is the KAS saying no. Another one is the
 /// KAS, or what stands in front of it, failing to answer.
-fn failed_status(response: &HttpResponse) -> KasError {
+pub(super) fn failed_status(response: &HttpResponse) -> KasError {
     let error: Option<ConnectError> = serde_json::from_slice(&response.body).ok();
     let reason = match error {
         Some(ConnectError { code, message }) => [code, message]

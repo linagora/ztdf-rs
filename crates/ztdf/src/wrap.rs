@@ -5,6 +5,7 @@
 //! keeps it. [`WrappingKey`] reads either, and says what its fingerprint is.
 
 use core::fmt;
+use core::str::FromStr;
 
 use rand_core::TryCryptoRng;
 use rsa::pkcs8::DecodePublicKey as _;
@@ -15,7 +16,7 @@ use x509_cert::Certificate;
 use x509_cert::der::{Decode as _, Encode as _, pem};
 use x509_cert::spki::{ObjectIdentifier, SubjectPublicKeyInfoRef};
 
-use crate::{EncryptError, Error, KeyAccessType};
+use crate::{EncryptError, Error, KeyAccessType, PublicKeyClient};
 
 /// The fewest bits of an RSA modulus that an object is wrapped for.
 const MIN_RSA_BITS: usize = 2048;
@@ -39,6 +40,25 @@ impl fmt::Display for KeyAlgorithm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Rsa { bits } => write!(f, "rsa:{bits}"),
+        }
+    }
+}
+
+impl FromStr for KeyAlgorithm {
+    type Err = EncryptError;
+
+    /// Reads an algorithm as the KAS names it: `rsa:2048`.
+    fn from_str(name: &str) -> Result<Self, EncryptError> {
+        let bits = name
+            .strip_prefix("rsa:")
+            .filter(|bits| !bits.is_empty() && bits.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|bits| bits.parse().ok());
+        match bits {
+            Some(bits) => Ok(Self::Rsa { bits }),
+            None => Err(EncryptError::InvalidOption(format!(
+                "{name:?} is not the name of a key algorithm: write it as the KAS names it, \
+                 such as rsa:2048"
+            ))),
         }
     }
 }
@@ -163,6 +183,38 @@ impl WrappingKey {
             public,
             spki,
             kid: None,
+        })
+    }
+
+    /// Asks a KAS for its public key of `algorithm`, and reads what it answers.
+    ///
+    /// The key comes with the identifier that the KAS gave it, when it gave
+    /// one: a key without one cannot be written for ([`EncryptError::MissingKeyId`]).
+    /// It is the key of the algorithm that was asked for or none: a KAS that
+    /// answers another kind of key is refused. Nothing else is checked of it:
+    /// whether it is the key that the caller expects is for the caller to say,
+    /// with its fingerprint, before it wraps anything for it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Kas`] if the KAS cannot be asked or refuses, and
+    /// [`EncryptError::InvalidKey`] or [`EncryptError::UnsupportedKey`] if what
+    /// it answers is not a key that can be used.
+    pub async fn fetch<C: PublicKeyClient>(
+        client: &C,
+        algorithm: KeyAlgorithm,
+    ) -> Result<Self, Error> {
+        let answer = client.public_key(algorithm).await?;
+        let key = Self::from_pem(&answer.pem)?;
+        if key.algorithm() != algorithm {
+            return Err(invalid(format!(
+                "the KAS was asked for a {algorithm} key and answered a {} key",
+                key.algorithm()
+            )));
+        }
+        Ok(match answer.kid {
+            Some(kid) => key.with_kid(kid),
+            None => key,
         })
     }
 

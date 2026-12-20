@@ -1,4 +1,5 @@
-//! OpenTDF's key access protocol: the rewrap.
+//! OpenTDF's key access protocol: the rewrap, and the call for the KAS's public
+//! key.
 //!
 //! [`OpenTdfClient`] asks an OpenTDF KAS to rewrap the key of an object for a
 //! key pair that the client makes for the purpose, and unwraps what the KAS
@@ -6,7 +7,11 @@
 //! token the caller gives ([`AccessToken`]), through the transport the caller
 //! plugs in ([`HttpTransport`]): the library does no network input or output
 //! of its own.
+//!
+//! [`OpenTdfPublicKeys`] asks the KAS for the public key that an object is
+//! wrapped for. The call is public, so it takes no token.
 
+mod public_key;
 mod rewrap;
 
 use core::fmt;
@@ -16,7 +21,10 @@ use std::sync::OnceLock;
 
 use zeroize::Zeroizing;
 
-use crate::{KasError, KeyAccessClient, UnwrapRequest, UnwrappedKey};
+use crate::{
+    KasError, KeyAccessClient, KeyAlgorithm, PublicKeyAnswer, PublicKeyClient, UnwrapRequest,
+    UnwrappedKey,
+};
 
 use rewrap::SessionKey;
 
@@ -49,15 +57,21 @@ impl KasEndpoint {
         format!("{}/kas.AccessService/Rewrap", self.0)
     }
 
-    /// The host that the endpoint names, if the access token must not be sent
-    /// to it: the endpoint is plain `http://` and the host is not this machine.
+    /// The URL that the call for the KAS's public key is posted to.
+    pub fn public_key_url(&self) -> String {
+        format!("{}/kas.AccessService/PublicKey", self.0)
+    }
+
+    /// The host that the endpoint names, if it is plain `http://` to a host
+    /// that is not this machine: the access token is not sent to it, nor is a
+    /// public key fetched from it.
     ///
     /// The endpoint is read as a browser reads a URL, so that no spelling makes
     /// a remote host look local: tabs and line breaks are dropped, spaces and
     /// control characters around it are stripped, a backslash ends the host as
     /// a slash does, and the slashes after `http:` may be fewer or more than
     /// two.
-    fn host_that_would_see_the_token(&self) -> Option<String> {
+    fn remote_host_over_plain_http(&self) -> Option<String> {
         let url: String = self
             .0
             .trim_matches(|c: char| c <= ' ')
@@ -219,7 +233,7 @@ impl<T> fmt::Debug for OpenTdfClient<T> {
 impl<T: HttpTransport> KeyAccessClient for OpenTdfClient<T> {
     async fn unwrap(&self, request: UnwrapRequest<'_>) -> Result<UnwrappedKey, KasError> {
         // The token goes nowhere before this is settled.
-        if let Some(host) = self.endpoint.host_that_would_see_the_token() {
+        if let Some(host) = self.endpoint.remote_host_over_plain_http() {
             return Err(KasError::insecure_endpoint(host));
         }
 
@@ -248,5 +262,56 @@ impl<T: HttpTransport> KeyAccessClient for OpenTdfClient<T> {
             .await
             .map_err(|error| KasError::network(error.to_string()))?;
         rewrap::read_response(session, &response)
+    }
+}
+
+/// A [`PublicKeyClient`] for an OpenTDF platform's KAS.
+///
+/// It posts to the endpoint that the caller gives, which may be a relay's, and
+/// takes no token: the platform's call for the key is public. It refuses a
+/// plain `http://` endpoint on another machine (as [`KasEndpoint`] says for the
+/// token), where anyone on the path could replace the key.
+pub struct OpenTdfPublicKeys<T> {
+    transport: T,
+    endpoint: KasEndpoint,
+}
+
+impl<T: HttpTransport> OpenTdfPublicKeys<T> {
+    /// A client that asks `endpoint`, through `transport`.
+    pub fn new(transport: T, endpoint: KasEndpoint) -> Self {
+        Self {
+            transport,
+            endpoint,
+        }
+    }
+}
+
+impl<T> fmt::Debug for OpenTdfPublicKeys<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenTdfPublicKeys")
+            .field("endpoint", &self.endpoint)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T: HttpTransport> PublicKeyClient for OpenTdfPublicKeys<T> {
+    async fn public_key(&self, algorithm: KeyAlgorithm) -> Result<PublicKeyAnswer, KasError> {
+        if let Some(host) = self.endpoint.remote_host_over_plain_http() {
+            return Err(KasError::insecure_key_endpoint(host));
+        }
+        let request = HttpRequest {
+            url: self.endpoint.public_key_url(),
+            headers: vec![
+                ("Content-Type".into(), "application/json".into()),
+                ("Connect-Protocol-Version".into(), "1".into()),
+            ],
+            body: public_key::request_body(algorithm),
+        };
+        let response = self
+            .transport
+            .post(request)
+            .await
+            .map_err(|error| KasError::network(error.to_string()))?;
+        public_key::read_response(&response)
     }
 }
