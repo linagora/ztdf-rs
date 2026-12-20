@@ -31,7 +31,7 @@ Access-Control-Allow-Headers: authorization, connect-protocol-version, content-t
 
 A `POST` needs no `Access-Control-Allow-Methods`: a page may use it without the leave of the KAS. The test takes each of the three headers away in turn, and the page fails. `authorization` is needed only when the calls carry a token.
 
-A KAS that does not answer so is not reached, and the call rejects with `kas_network`, as it does for a network that is down: a browser tells a page nothing more of a refusal by CORS than that the request failed. A deployment that calls a platform from a page has to configure its CORS, or to put a relay on the origin of the page, which needs none.
+A KAS that does not answer so is not reached, and the call rejects with `kas_network`, as it does for a network that is down: a browser tells a page nothing more of a refusal by CORS than that the request failed. The OpenTDF platform that [ci/interop](../ci/interop) starts (v0.27.0, with no CORS setting) answers a preflight with a success and none of these headers, so a deployment that calls a platform from a page has to configure its CORS, or to put a relay on the origin of the page, which needs none.
 
 ### Safari
 

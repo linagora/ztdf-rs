@@ -2,7 +2,7 @@
 
 Interoperability is shown, not claimed. OpenTDF keeps a test suite for its SDKs, [opentdf/tests](https://github.com/opentdf/tests) (the `xtest` folder), which runs every pair of an SDK that encrypts and an SDK that decrypts against a local platform. The CI job `xtest` runs that suite, at a commit that [ci/xtest/pins.env](../ci/xtest/pins.env) pins, with this library plugged in as one more SDK, `ztdf`. The library plays both parts: it reads what the Go, Java and JavaScript SDKs write, they read what it writes, and it reads what it writes itself.
 
-Everything of the job is in [ci/xtest/](../ci/xtest/). [ci/interop/](../ci/interop/) is another job, with a platform of its own, and tests the command line tool against otdfctl alone: the tool decrypts what otdfctl writes, and otdfctl decrypts what the tool writes.
+Everything of the job is in [ci/xtest/](../ci/xtest/). [ci/interop/](../ci/interop/) is another job, with a platform of its own, and tests the command line tool and the WebAssembly package against otdfctl alone: each decrypts what otdfctl writes, and otdfctl decrypts what each writes ([wasm-package.md](wasm-package.md)).
 
 ## What is tested, and where
 
