@@ -471,3 +471,65 @@ fn sends_nothing_when_the_clock_gives_no_time() {
     }
     assert!(kas.requests.borrow().is_empty(), "a request was sent");
 }
+
+/// A client that has no token to send, as one behind a relay that holds the
+/// caller's session and adds the token itself.
+fn decrypt_without_token_at(kas: &FakeKas, endpoint: &str) -> Result<Vec<u8>, Error> {
+    let tdf = Tdf::parse(&fixture("hello.tdf")).expect("the object parses");
+    let client = OpenTdfClient::without_token(kas, KasEndpoint::new(endpoint));
+    pollster::block_on(tdf.decrypt(&client))
+}
+
+#[test]
+fn sends_no_authorization_header_without_a_token() {
+    let kas = FakeKas::new(Answer::Release);
+
+    assert_eq!(
+        decrypt_without_token_at(&kas, "https://relay.example.test/api/opentdf")
+            .expect("the object decrypts"),
+        b"hello, ztdf\n"
+    );
+
+    let request = kas.only_request();
+    assert_eq!(header(&request, "Authorization"), None);
+    assert_eq!(header(&request, "Content-Type"), Some("application/json"));
+    assert_eq!(header(&request, "Connect-Protocol-Version"), Some("1"));
+    assert_eq!(request.headers.len(), 2, "{:?}", request.headers);
+}
+
+#[test]
+fn holds_a_request_without_a_token_back_from_plain_http_to_a_remote_host() {
+    // What the client sends in the token's place, a session cookie that its
+    // transport adds, and the key that the KAS releases are as much to protect.
+    for endpoint in [
+        "http://kas.example.test",
+        "http://10.0.0.1:8080/api/opentdf",
+        "http://[2001:db8::1]:8080",
+        "http://localhost.example.test",
+    ] {
+        let kas = FakeKas::new(Answer::Release);
+
+        match decrypt_without_token_at(&kas, endpoint) {
+            Err(Error::Kas(error @ KasError::InsecureEndpoint { .. })) => {
+                assert!(error.to_string().contains("https"), "{endpoint}: {error}")
+            }
+            other => panic!("{endpoint}: expected the request to be held back, got {other:?}"),
+        }
+        assert!(
+            kas.requests.borrow().is_empty(),
+            "{endpoint}: a request was sent"
+        );
+    }
+}
+
+#[test]
+fn sends_a_request_without_a_token_over_plain_http_to_the_local_machine() {
+    let kas = FakeKas::new(Answer::Release);
+
+    assert_eq!(
+        decrypt_without_token_at(&kas, "http://localhost:28080").expect("the object decrypts"),
+        b"hello, ztdf\n"
+    );
+
+    assert_eq!(header(&kas.only_request(), "Authorization"), None);
+}
