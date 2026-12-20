@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::io::Write as _;
 use std::rc::Rc;
 
-use js_sys::{Function, Object, Promise, Reflect, Uint8Array};
+use js_sys::{Function, Promise, Reflect, Uint8Array};
 use rawzip::{CompressionMethod, ZipArchiveWriter};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -21,46 +21,13 @@ use wasm_bindgen_test::wasm_bindgen_test;
 use ztdf::{KeyAccessType, Tdf};
 use ztdf_wasm::{decrypt, encrypt};
 
-#[wasm_bindgen(module = "/tests/standin-kas.js")]
-extern "C" {
-    #[wasm_bindgen(catch, js_name = makeKas)]
-    async fn make_kas(options: &JsValue) -> Result<JsValue, JsValue>;
-    fn answering(status: u16, text: &str) -> Function;
-    fn failing(message: &str) -> Function;
-    #[wasm_bindgen(js_name = hangingFetch)]
-    fn hanging_fetch(obeys: bool) -> JsValue;
-    #[wasm_bindgen(js_name = abortedSignal)]
-    fn aborted_signal() -> JsValue;
-    #[wasm_bindgen(js_name = abortController)]
-    fn abort_controller() -> JsValue;
-    fn within(ms: u32, promise: Promise) -> Promise;
-}
-
-/// A JavaScript object of these fields, as a caller writes an options object.
-fn object(fields: &[(&str, JsValue)]) -> JsValue {
-    let object = Object::new();
-    for (name, value) in fields {
-        Reflect::set(&object, &(*name).into(), value).expect("a field is set");
-    }
-    object.into()
-}
-
-fn field(value: &JsValue, name: &str) -> JsValue {
-    Reflect::get(value, &name.into()).expect("a field is read")
-}
-
-/// Bytes as a caller hands them over: a `Uint8Array`.
-fn bytes(bytes: &[u8]) -> JsValue {
-    Uint8Array::from(bytes).into()
-}
-
-/// What a call gave: the bytes that its promise resolved to, or the error that
-/// it rejected with.
-async fn settled(promise: Promise) -> Result<Vec<u8>, JsValue> {
-    JsFuture::from(promise)
-        .await
-        .map(|value| Uint8Array::new(&value).to_vec())
-}
+#[allow(dead_code)]
+mod common;
+use common::{
+    HELLO, HELLO_KEY, HELLO_OBJECT, abort_controller, aborted_signal, answering, assert_failure,
+    bytes, encrypt_options_with, failing, field, hanging_fetch, header, hello_kas, key_of,
+    make_kas, object, options_with, own_kas, requests, settled, within,
+};
 
 /// An object of `crates/ztdf/tests/fixtures`, with the payload key of it in
 /// hexadecimal digits, and the plaintext that it holds.
@@ -73,9 +40,6 @@ struct Fixture {
     plaintext: Option<&'static [u8]>,
 }
 
-const HELLO: &[u8] = b"hello, ztdf\n";
-const HELLO_OBJECT: &[u8] = include_bytes!("../../ztdf/tests/fixtures/hello.tdf");
-const HELLO_KEY: &str = include_str!("../../ztdf/tests/fixtures/hello.key");
 const FIXTURES: [Fixture; 6] = [
     Fixture {
         name: "hello.tdf, which otdfctl wrote",
@@ -124,52 +88,6 @@ fn two_segments_plaintext() -> Vec<u8> {
         .cycle()
         .take(2 * 1024 * 1024 + 1)
         .collect()
-}
-
-/// A stand-in that holds the payload key of the fixture `hello.tdf`.
-async fn hello_kas() -> JsValue {
-    make_kas(&object(&[("contentKey", HELLO_KEY.trim().into())]))
-        .await
-        .expect("the stand-in starts")
-}
-
-/// The options of a call to `decrypt` through this stand-in, as a caller of a
-/// relay writes them, with `more` besides.
-fn options_with(kas: &JsValue, more: &[(&str, JsValue)]) -> JsValue {
-    let mut fields = vec![
-        (
-            "kasEndpoint",
-            JsValue::from("https://relay.example.test/api/opentdf/"),
-        ),
-        ("token", "secret-token".into()),
-        ("fetch", field(kas, "fetch")),
-    ];
-    fields.retain(|(name, _)| !more.iter().any(|(other, _)| other == name));
-    fields.extend(more.iter().map(|(name, value)| (*name, value.clone())));
-    object(&fields)
-}
-
-/// The requests that the stand-in was asked, as `{ url, init }`.
-fn requests(kas: &JsValue) -> Vec<JsValue> {
-    js_sys::Array::from(&field(kas, "requests")).to_vec()
-}
-
-fn header(request: &JsValue, name: &str) -> Option<String> {
-    field(&field(&field(request, "init"), "headers"), name).as_string()
-}
-
-/// The error that a call rejected with: a `ZtdfError`, with this code.
-fn assert_failure(error: &JsValue, code: &str) {
-    assert_eq!(
-        field(error, "name").as_string().as_deref(),
-        Some("ZtdfError"),
-        "{error:?}"
-    );
-    assert_eq!(
-        field(error, "code").as_string().as_deref(),
-        Some(code),
-        "{error:?}"
-    );
 }
 
 #[wasm_bindgen_test]
@@ -494,33 +412,6 @@ async fn refuses_a_call_that_is_not_made_as_the_typings_say() {
         assert_failure(&error, "options");
     }
     assert!(requests(&kas).is_empty(), "the KAS was asked");
-}
-
-/// A stand-in that holds a key of its own, which unwraps the objects that
-/// `encrypt` wraps for its public key.
-async fn own_kas() -> JsValue {
-    make_kas(&object(&[])).await.expect("the stand-in starts")
-}
-
-/// The public key of a stand-in, as `encrypt` takes a key from its caller.
-fn key_of(kas: &JsValue) -> JsValue {
-    object(&[
-        ("pem", field(kas, "publicKeyPem")),
-        ("kid", field(kas, "kid")),
-    ])
-}
-
-/// The options of a call to `encrypt` with the key of this stand-in, with
-/// `more` besides.
-fn encrypt_options_with(kas: &JsValue, more: &[(&str, JsValue)]) -> JsValue {
-    let mut fields = vec![
-        ("kasUrl", JsValue::from("https://kas.example.test/kas")),
-        ("kasPublicKey", key_of(kas)),
-        ("fetch", field(kas, "fetch")),
-    ];
-    fields.retain(|(name, _)| !more.iter().any(|(other, _)| other == name));
-    fields.extend(more.iter().map(|(name, value)| (*name, value.clone())));
-    object(&fields)
 }
 
 /// The manifest of an object that `encrypt` wrote.
