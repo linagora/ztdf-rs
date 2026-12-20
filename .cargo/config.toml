@@ -1,0 +1,7 @@
+# The tests of the WebAssembly package run in Node.js, or in a headless browser
+# or a worker (docs/wasm-package.md), through the runner of the wasm-bindgen
+# release that ci/wasm/install.sh installs. No rustflags here: what the build of
+# the package needs of them depends on the paths of the machine, and RUSTFLAGS
+# replaces the ones of this file instead of adding to them.
+[target.wasm32-unknown-unknown]
+runner = "wasm-bindgen-test-runner"

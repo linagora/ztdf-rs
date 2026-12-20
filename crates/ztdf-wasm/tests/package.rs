@@ -1,0 +1,484 @@
+//! The exports of the package, `encrypt` and `decrypt`, as a caller of the
+//! package calls them: with a stand-in for the KAS behind the `fetch` that the
+//! caller gives, and so with no network. The file runs in Node.js, in a
+//! headless browser and in a worker alike (docs/wasm-package.md says how), to
+//! see what differs from one engine to the next: `fetch`, the arrays, the
+//! random source of `crypto`.
+//!
+//! The stand-in is `standin-kas.js`: a second implementation of the platform's
+//! protocol, in WebCrypto.
+#![cfg(target_arch = "wasm32")]
+
+use std::cell::RefCell;
+use std::io::Write as _;
+use std::rc::Rc;
+
+use js_sys::{Function, Object, Promise, Reflect, Uint8Array};
+use rawzip::{CompressionMethod, ZipArchiveWriter};
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen_test::wasm_bindgen_test;
+use ztdf_wasm::decrypt;
+
+#[wasm_bindgen(module = "/tests/standin-kas.js")]
+extern "C" {
+    #[wasm_bindgen(catch, js_name = makeKas)]
+    async fn make_kas(options: &JsValue) -> Result<JsValue, JsValue>;
+    fn answering(status: u16, text: &str) -> Function;
+    fn failing(message: &str) -> Function;
+}
+
+/// A JavaScript object of these fields, as a caller writes an options object.
+fn object(fields: &[(&str, JsValue)]) -> JsValue {
+    let object = Object::new();
+    for (name, value) in fields {
+        Reflect::set(&object, &(*name).into(), value).expect("a field is set");
+    }
+    object.into()
+}
+
+fn field(value: &JsValue, name: &str) -> JsValue {
+    Reflect::get(value, &name.into()).expect("a field is read")
+}
+
+/// Bytes as a caller hands them over: a `Uint8Array`.
+fn bytes(bytes: &[u8]) -> JsValue {
+    Uint8Array::from(bytes).into()
+}
+
+/// What a call gave: the bytes that its promise resolved to, or the error that
+/// it rejected with.
+async fn settled(promise: Promise) -> Result<Vec<u8>, JsValue> {
+    JsFuture::from(promise)
+        .await
+        .map(|value| Uint8Array::new(&value).to_vec())
+}
+
+/// An object of `crates/ztdf/tests/fixtures`, with the payload key of it in
+/// hexadecimal digits, and the plaintext that it holds.
+struct Fixture {
+    name: &'static str,
+    object: &'static [u8],
+    key: &'static str,
+    /// What the object holds, but for `two-segments.tdf`'s, which
+    /// `two_segments_plaintext` makes.
+    plaintext: Option<&'static [u8]>,
+}
+
+const HELLO: &[u8] = b"hello, ztdf\n";
+const HELLO_OBJECT: &[u8] = include_bytes!("../../ztdf/tests/fixtures/hello.tdf");
+const HELLO_KEY: &str = include_str!("../../ztdf/tests/fixtures/hello.key");
+const FIXTURES: [Fixture; 6] = [
+    Fixture {
+        name: "hello.tdf, which otdfctl wrote",
+        object: HELLO_OBJECT,
+        key: HELLO_KEY,
+        plaintext: Some(HELLO),
+    },
+    Fixture {
+        name: "hello-ec.tdf, wrapped for an elliptic curve key",
+        object: include_bytes!("../../ztdf/tests/fixtures/hello-ec.tdf"),
+        key: include_str!("../../ztdf/tests/fixtures/hello-ec.key"),
+        plaintext: Some(HELLO),
+    },
+    Fixture {
+        name: "empty.tdf, of no bytes",
+        object: include_bytes!("../../ztdf/tests/fixtures/empty.tdf"),
+        key: include_str!("../../ztdf/tests/fixtures/empty.key"),
+        plaintext: Some(b""),
+    },
+    Fixture {
+        name: "java-sdk.tdf, which the Java SDK wrote",
+        object: include_bytes!("../../ztdf/tests/fixtures/java-sdk.tdf"),
+        key: include_str!("../../ztdf/tests/fixtures/java-sdk.key"),
+        plaintext: Some(HELLO),
+    },
+    Fixture {
+        name: "js-sdk.tdf, which the JavaScript SDK wrote",
+        object: include_bytes!("../../ztdf/tests/fixtures/js-sdk.tdf"),
+        key: include_str!("../../ztdf/tests/fixtures/js-sdk.key"),
+        plaintext: Some(HELLO),
+    },
+    Fixture {
+        name: "two-segments.tdf, of two segments",
+        object: include_bytes!("../../ztdf/tests/fixtures/two-segments.tdf"),
+        key: include_str!("../../ztdf/tests/fixtures/two-segments.key"),
+        plaintext: None,
+    },
+];
+
+/// The plaintext of `two-segments.tdf`: a line repeated up to one byte more
+/// than the 2 MiB of a segment.
+fn two_segments_plaintext() -> Vec<u8> {
+    b"ztdf fixture line\n"
+        .iter()
+        .copied()
+        .cycle()
+        .take(2 * 1024 * 1024 + 1)
+        .collect()
+}
+
+/// A stand-in that holds the payload key of the fixture `hello.tdf`.
+async fn hello_kas() -> JsValue {
+    make_kas(&object(&[("contentKey", HELLO_KEY.trim().into())]))
+        .await
+        .expect("the stand-in starts")
+}
+
+/// The options of a call to `decrypt` through this stand-in, as a caller of a
+/// relay writes them, with `more` besides.
+fn options_with(kas: &JsValue, more: &[(&str, JsValue)]) -> JsValue {
+    let mut fields = vec![
+        (
+            "kasEndpoint",
+            JsValue::from("https://relay.example.test/api/opentdf/"),
+        ),
+        ("token", "secret-token".into()),
+        ("fetch", field(kas, "fetch")),
+    ];
+    fields.retain(|(name, _)| !more.iter().any(|(other, _)| other == name));
+    fields.extend(more.iter().map(|(name, value)| (*name, value.clone())));
+    object(&fields)
+}
+
+/// The requests that the stand-in was asked, as `{ url, init }`.
+fn requests(kas: &JsValue) -> Vec<JsValue> {
+    js_sys::Array::from(&field(kas, "requests")).to_vec()
+}
+
+fn header(request: &JsValue, name: &str) -> Option<String> {
+    field(&field(&field(request, "init"), "headers"), name).as_string()
+}
+
+/// The error that a call rejected with: a `ZtdfError`, with this code.
+fn assert_failure(error: &JsValue, code: &str) {
+    assert_eq!(
+        field(error, "name").as_string().as_deref(),
+        Some("ZtdfError"),
+        "{error:?}"
+    );
+    assert_eq!(
+        field(error, "code").as_string().as_deref(),
+        Some(code),
+        "{error:?}"
+    );
+}
+
+#[wasm_bindgen_test]
+async fn decrypts_the_objects_that_the_sdks_write() {
+    for fixture in FIXTURES {
+        let name = fixture.name;
+        let kas = make_kas(&object(&[("contentKey", fixture.key.trim().into())]))
+            .await
+            .expect("the stand-in starts");
+
+        let opened = settled(decrypt(bytes(fixture.object), options_with(&kas, &[])))
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+
+        let expected = fixture
+            .plaintext
+            .map_or_else(two_segments_plaintext, <[u8]>::to_vec);
+        assert!(
+            opened == expected,
+            "{name}: the plaintext is not the one that was sealed"
+        );
+    }
+}
+
+#[wasm_bindgen_test]
+async fn asks_the_endpoint_that_the_caller_gives_with_the_token_that_the_caller_gives() {
+    let kas = hello_kas().await;
+
+    settled(decrypt(bytes(HELLO_OBJECT), options_with(&kas, &[])))
+        .await
+        .expect("the object decrypts");
+
+    let requests = requests(&kas);
+    assert_eq!(requests.len(), 1);
+    // The object says that its KAS is at http://localhost:28080/kas: the request
+    // goes where the caller said.
+    assert_eq!(
+        field(&requests[0], "url").as_string().as_deref(),
+        Some("https://relay.example.test/api/opentdf/kas.AccessService/Rewrap")
+    );
+    assert_eq!(
+        header(&requests[0], "Authorization").as_deref(),
+        Some("Bearer secret-token")
+    );
+    assert_eq!(
+        header(&requests[0], "Content-Type").as_deref(),
+        Some("application/json")
+    );
+    // The package leaves the credentials of the request to the caller's fetch.
+    assert!(field(&field(&requests[0], "init"), "credentials").is_undefined());
+    // A redirect would lead to an address that the package has not checked.
+    assert_eq!(
+        field(&field(&requests[0], "init"), "redirect")
+            .as_string()
+            .as_deref(),
+        Some("error")
+    );
+}
+
+type TokenFunction = Closure<dyn FnMut(String) -> Promise>;
+
+/// A function that gives the token of the stand-in, and the addresses that it
+/// is asked the token of.
+fn token_function() -> (TokenFunction, Rc<RefCell<Vec<String>>>) {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let token = {
+        let asked = asked.clone();
+        Closure::new(move |kas_url| {
+            asked.borrow_mut().push(kas_url);
+            Promise::resolve(&JsValue::from_str("secret-token"))
+        })
+    };
+    (token, asked)
+}
+
+#[wasm_bindgen_test]
+async fn asks_a_token_function_for_the_token_of_the_kas_that_the_object_names() {
+    let kas = hello_kas().await;
+    let (token, asked) = token_function();
+
+    settled(decrypt(
+        bytes(HELLO_OBJECT),
+        options_with(&kas, &[("token", token.as_ref().clone())]),
+    ))
+    .await
+    .expect("the object decrypts");
+
+    assert_eq!(*asked.borrow(), ["http://localhost:28080/kas"]);
+    assert_eq!(
+        header(&requests(&kas)[0], "Authorization").as_deref(),
+        Some("Bearer secret-token")
+    );
+}
+
+#[wasm_bindgen_test]
+async fn sends_no_authorization_without_a_token() {
+    // A relay that keeps the caller's session asks for no token. The stand-in
+    // that stands for it takes a request that has none.
+    let kas = make_kas(&object(&[
+        ("contentKey", HELLO_KEY.trim().into()),
+        ("token", JsValue::NULL),
+    ]))
+    .await
+    .expect("the stand-in starts");
+
+    let opened = settled(decrypt(
+        bytes(HELLO_OBJECT),
+        options_with(&kas, &[("token", JsValue::UNDEFINED)]),
+    ))
+    .await
+    .expect("the object decrypts");
+
+    assert_eq!(opened, HELLO);
+    let requests = requests(&kas);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(header(&requests[0], "Authorization"), None);
+}
+
+#[wasm_bindgen_test]
+async fn leaves_what_the_token_function_throws_to_the_caller() {
+    let kas = hello_kas().await;
+    let token = TokenFunction::new(|_| Promise::reject(&JsValue::from_str("the login failed")));
+
+    let error = settled(decrypt(
+        bytes(HELLO_OBJECT),
+        options_with(&kas, &[("token", token.as_ref().clone())]),
+    ))
+    .await
+    .expect_err("there is no token");
+
+    assert_eq!(error.as_string().as_deref(), Some("the login failed"));
+    assert!(requests(&kas).is_empty(), "the KAS was asked");
+}
+
+#[wasm_bindgen_test]
+async fn asks_for_no_token_for_an_object_that_is_refused_before_the_kas() {
+    let kas = hello_kas().await;
+    let (token, asked) = token_function();
+
+    let error = settled(decrypt(
+        bytes(b"this is not an archive"),
+        options_with(&kas, &[("token", token.as_ref().clone())]),
+    ))
+    .await
+    .expect_err("the object is refused");
+
+    assert_failure(&error, "archive");
+    assert!(asked.borrow().is_empty(), "the token function was called");
+}
+
+/// An archive of stored entries, as a TDF object is packed.
+fn archive_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut archive = ZipArchiveWriter::new(Vec::new());
+    for (name, data) in entries {
+        let (mut entry, config) = archive
+            .new_file(name)
+            .compression_method(CompressionMethod::STORE)
+            .start()
+            .expect("an entry starts");
+        let mut writer = config.wrap(&mut entry);
+        writer.write_all(data).expect("an entry is written");
+        let (_, descriptor) = writer.finish().expect("an entry finishes");
+        entry.finish(descriptor).expect("an entry is recorded");
+    }
+    archive.finish().expect("the archive finishes")
+}
+
+#[wasm_bindgen_test]
+async fn says_which_failure_it_is_with_a_code() {
+    let legacy = include_bytes!("../../ztdf/tests/fixtures/legacy-4.2.2.tdf");
+    let with_assertion = include_bytes!("../../ztdf/tests/fixtures/with-assertion.tdf");
+    let no_manifest = archive_of(&[("0.payload", b"x"), ("0.manifest.json", b"not JSON")]);
+    let kas = hello_kas().await;
+    // A KAS that does not check the policy binding, and releases the key of
+    // another object: the check is the client's.
+    let wrong_key = make_kas(&object(&[
+        (
+            "contentKey",
+            include_str!("../../ztdf/tests/fixtures/two-segments.key")
+                .trim()
+                .into(),
+        ),
+        ("checkBinding", false.into()),
+    ]))
+    .await
+    .expect("the stand-in starts");
+
+    let cases: [(&str, &[u8], JsValue, &str); 9] = [
+        (
+            "not an archive",
+            b"not an archive",
+            options_with(&kas, &[]),
+            "archive",
+        ),
+        (
+            "a manifest that is not JSON",
+            &no_manifest,
+            options_with(&kas, &[]),
+            "manifest",
+        ),
+        (
+            "an object of 4.2.2",
+            legacy,
+            options_with(&kas, &[]),
+            "unsupported",
+        ),
+        (
+            "an assertion",
+            with_assertion,
+            options_with(&kas, &[]),
+            "unsupported",
+        ),
+        (
+            "a token that the KAS refuses",
+            HELLO_OBJECT,
+            options_with(&kas, &[("token", "another".into())]),
+            "kas_refused",
+        ),
+        (
+            "a network that fails",
+            HELLO_OBJECT,
+            options_with(&kas, &[("fetch", failing("fetch failed").into())]),
+            "kas_network",
+        ),
+        (
+            "an answer that is not the protocol's",
+            HELLO_OBJECT,
+            options_with(
+                &kas,
+                &[(
+                    "fetch",
+                    answering(200, "<html>a proxy's page</html>").into(),
+                )],
+            ),
+            "kas_protocol",
+        ),
+        (
+            "plain http to another machine",
+            HELLO_OBJECT,
+            options_with(
+                &kas,
+                &[("kasEndpoint", "http://relay.example.test/api".into())],
+            ),
+            "kas_insecure_endpoint",
+        ),
+        (
+            "a key that is not the object's",
+            HELLO_OBJECT,
+            options_with(&wrong_key, &[]),
+            "integrity",
+        ),
+    ];
+    for (name, object_bytes, options, code) in cases {
+        let error = settled(decrypt(bytes(object_bytes), options))
+            .await
+            .expect_err(name);
+        assert_failure(&error, code);
+        assert!(
+            field(&error, "message")
+                .as_string()
+                .is_some_and(|message| !message.is_empty()),
+            "{name}: no message"
+        );
+    }
+
+    // What check the object failed, for the code `integrity`.
+    let error = settled(decrypt(bytes(HELLO_OBJECT), options_with(&wrong_key, &[])))
+        .await
+        .expect_err("the key is not the object's");
+    assert_eq!(
+        field(&error, "kind").as_string().as_deref(),
+        Some("policyBinding")
+    );
+    // The KAS was never asked for what plain http would have carried.
+    assert!(requests(&kas).iter().all(|request| {
+        field(request, "url")
+            .as_string()
+            .is_some_and(|url| !url.starts_with("http:"))
+    }));
+}
+
+#[wasm_bindgen_test]
+async fn refuses_a_call_that_is_not_made_as_the_typings_say() {
+    let kas = hello_kas().await;
+    let no_endpoint = object(&[
+        ("token", "secret-token".into()),
+        ("fetch", field(&kas, "fetch")),
+    ]);
+    let cases: [(&str, JsValue, JsValue); 6] = [
+        ("no options", bytes(HELLO_OBJECT), JsValue::UNDEFINED),
+        ("no endpoint", bytes(HELLO_OBJECT), no_endpoint),
+        (
+            "an endpoint that is not a string",
+            bytes(HELLO_OBJECT),
+            options_with(&kas, &[("kasEndpoint", 42.into())]),
+        ),
+        (
+            "a token that is neither a string nor a function",
+            bytes(HELLO_OBJECT),
+            options_with(&kas, &[("token", 42.into())]),
+        ),
+        (
+            "an empty token",
+            bytes(HELLO_OBJECT),
+            options_with(&kas, &[("token", "".into())]),
+        ),
+        (
+            "an object that is not a Uint8Array",
+            "an object".into(),
+            options_with(&kas, &[]),
+        ),
+    ];
+    for (name, object_bytes, options) in cases {
+        let error = settled(decrypt(object_bytes, options))
+            .await
+            .expect_err(name);
+        assert_failure(&error, "options");
+    }
+    assert!(requests(&kas).is_empty(), "the KAS was asked");
+}
