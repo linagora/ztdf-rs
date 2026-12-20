@@ -18,7 +18,8 @@ use rawzip::{CompressionMethod, ZipArchiveWriter};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::wasm_bindgen_test;
-use ztdf_wasm::decrypt;
+use ztdf::{KeyAccessType, Tdf};
+use ztdf_wasm::{decrypt, encrypt};
 
 #[wasm_bindgen(module = "/tests/standin-kas.js")]
 extern "C" {
@@ -479,6 +480,375 @@ async fn refuses_a_call_that_is_not_made_as_the_typings_say() {
             .await
             .expect_err(name);
         assert_failure(&error, "options");
+    }
+    assert!(requests(&kas).is_empty(), "the KAS was asked");
+}
+
+/// A stand-in that holds a key of its own, which unwraps the objects that
+/// `encrypt` wraps for its public key.
+async fn own_kas() -> JsValue {
+    make_kas(&object(&[])).await.expect("the stand-in starts")
+}
+
+/// The public key of a stand-in, as `encrypt` takes a key from its caller.
+fn key_of(kas: &JsValue) -> JsValue {
+    object(&[
+        ("pem", field(kas, "publicKeyPem")),
+        ("kid", field(kas, "kid")),
+    ])
+}
+
+/// The options of a call to `encrypt` with the key of this stand-in, with
+/// `more` besides.
+fn encrypt_options_with(kas: &JsValue, more: &[(&str, JsValue)]) -> JsValue {
+    let mut fields = vec![
+        ("kasUrl", JsValue::from("https://kas.example.test/kas")),
+        ("kasPublicKey", key_of(kas)),
+        ("fetch", field(kas, "fetch")),
+    ];
+    fields.retain(|(name, _)| !more.iter().any(|(other, _)| other == name));
+    fields.extend(more.iter().map(|(name, value)| (*name, value.clone())));
+    object(&fields)
+}
+
+/// The manifest of an object that `encrypt` wrote.
+fn manifest_of(object_bytes: &[u8]) -> ztdf::Manifest {
+    Tdf::parse(object_bytes)
+        .expect("the object parses")
+        .manifest()
+        .clone()
+}
+
+#[wasm_bindgen_test]
+async fn writes_objects_that_decrypt_through_the_kas_whose_key_the_caller_gave() {
+    let kas = own_kas().await;
+    let long: Vec<u8> = (0..2 * 1024 * 1024 + 1).map(|i| (i % 251) as u8).collect();
+
+    for plaintext in [&b""[..], b"hello, ztdf\n", &long] {
+        let sealed = settled(encrypt(bytes(plaintext), encrypt_options_with(&kas, &[])))
+            .await
+            .expect("the object is written");
+
+        let opened = settled(decrypt(bytes(&sealed), options_with(&kas, &[])))
+            .await
+            .expect("the object decrypts");
+        assert!(
+            opened == plaintext,
+            "a plaintext of {} bytes",
+            plaintext.len()
+        );
+    }
+}
+
+#[wasm_bindgen_test]
+async fn records_what_the_caller_says_in_the_object() {
+    let kas = own_kas().await;
+    let attributes = js_sys::Array::of2(
+        &"https://example.test/attr/level/value/secret".into(),
+        &"https://example.test/attr/team/value/blue".into(),
+    );
+
+    let sealed = settled(encrypt(
+        bytes(&[1; 5000]),
+        encrypt_options_with(
+            &kas,
+            &[
+                ("attributes", attributes.into()),
+                ("mimeType", "application/octet-stream".into()),
+                ("segmentSize", 1024.into()),
+            ],
+        ),
+    ))
+    .await
+    .expect("the object is written");
+
+    let manifest = manifest_of(&sealed);
+    let key_access = &manifest.encryption_information.key_access;
+    assert_eq!(key_access.len(), 1);
+    // The address that the object keeps for its KAS, which nothing contacts.
+    assert_eq!(key_access[0].url, "https://kas.example.test/kas");
+    assert_eq!(key_access[0].kid.as_deref(), Some("r1"));
+    assert_eq!(key_access[0].kind, KeyAccessType::Wrapped);
+    assert_eq!(
+        manifest.payload.mime_type.as_deref(),
+        Some("application/octet-stream")
+    );
+    let integrity = &manifest.encryption_information.integrity_information;
+    assert_eq!(integrity.segment_size_default, 1024);
+    assert_eq!(integrity.segments.len(), 5);
+    let policy = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &manifest.encryption_information.policy,
+    )
+    .expect("the policy is base64");
+    let policy = String::from_utf8(policy).expect("the policy is text");
+    let (secret, blue) = (
+        policy.find("/attr/level/value/secret"),
+        policy.find("/attr/team/value/blue"),
+    );
+    assert!(secret.is_some() && blue > secret, "{policy}");
+    assert!(
+        requests(&kas).is_empty(),
+        "nothing was asked of the KAS: the caller gave its key"
+    );
+}
+
+#[wasm_bindgen_test]
+async fn asks_the_kas_for_its_key_when_the_caller_gives_none() {
+    let kas = own_kas().await;
+    let options = object(&[
+        ("kasUrl", "https://kas.example.test/kas".into()),
+        ("kasEndpoint", "https://relay.example.test/api".into()),
+        ("fetch", field(&kas, "fetch")),
+    ]);
+
+    let sealed = settled(encrypt(bytes(HELLO), options))
+        .await
+        .expect("the object is written");
+
+    let requests = requests(&kas);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        field(&requests[0], "url").as_string().as_deref(),
+        Some("https://relay.example.test/api/kas.AccessService/PublicKey")
+    );
+    // The call for the key is public: no token goes with it.
+    assert_eq!(header(&requests[0], "Authorization"), None);
+    let body = field(&field(&requests[0], "init"), "body");
+    let body = String::from_utf8(Uint8Array::new(&body).to_vec()).expect("a JSON text");
+    assert_eq!(body, r#"{"algorithm":"rsa:2048"}"#);
+    // The key was the stand-in's: it opens the object.
+    let opened = settled(decrypt(bytes(&sealed), options_with(&kas, &[])))
+        .await
+        .expect("the object decrypts");
+    assert_eq!(opened, HELLO);
+}
+
+#[wasm_bindgen_test]
+async fn asks_for_the_algorithm_that_the_caller_names_and_takes_no_other() {
+    let kas = own_kas().await;
+    let options = object(&[
+        ("kasUrl", "https://kas.example.test/kas".into()),
+        ("kasEndpoint", "https://relay.example.test/api".into()),
+        ("algorithm", "ec:secp256r1".into()),
+        ("fetch", field(&kas, "fetch")),
+    ]);
+
+    // The stand-in answers its RSA key, whatever it is asked for.
+    let error = settled(encrypt(bytes(HELLO), options))
+        .await
+        .expect_err("the key is not the one that was asked for");
+
+    assert_failure(&error, "encrypt");
+    let body = field(&field(&requests(&kas)[0], "init"), "body");
+    let body = String::from_utf8(Uint8Array::new(&body).to_vec()).expect("a JSON text");
+    assert_eq!(body, r#"{"algorithm":"ec:secp256r1"}"#);
+}
+
+#[wasm_bindgen_test]
+async fn writes_objects_for_the_elliptic_curve_keys_of_a_kas() {
+    let kas = own_kas().await;
+    let keys = [
+        include_str!("../../ztdf/tests/fixtures/keys/ec-p256.pub.pem"),
+        include_str!("../../ztdf/tests/fixtures/keys/ec-p384.crt.pem"),
+    ];
+
+    for pem in keys {
+        let key = object(&[("pem", pem.into()), ("kid", "e1".into())]);
+
+        let sealed = settled(encrypt(
+            bytes(HELLO),
+            encrypt_options_with(&kas, &[("kasPublicKey", key)]),
+        ))
+        .await
+        .expect("the object is written");
+
+        let manifest = manifest_of(&sealed);
+        let key_access = &manifest.encryption_information.key_access[0];
+        assert_eq!(key_access.kind, KeyAccessType::EcWrapped);
+        assert!(key_access.ephemeral_public_key.is_some());
+    }
+}
+
+#[wasm_bindgen_test]
+async fn refuses_a_call_to_encrypt_that_is_not_made_as_the_typings_say() {
+    let kas = own_kas().await;
+    let key_without = |name: &str| {
+        let fields: Vec<(&str, JsValue)> = [
+            ("pem", field(&kas, "publicKeyPem")),
+            ("kid", field(&kas, "kid")),
+        ]
+        .into_iter()
+        .filter(|(field_name, _)| *field_name != name)
+        .collect();
+        object(&fields)
+    };
+    let no_url = object(&[("kasPublicKey", key_of(&kas))]);
+    let neither = object(&[("kasUrl", "https://kas.example.test/kas".into())]);
+    let cases: Vec<(&str, JsValue, JsValue)> = vec![
+        ("no options", bytes(HELLO), JsValue::UNDEFINED),
+        ("no KAS address", bytes(HELLO), no_url),
+        ("no key and no endpoint", bytes(HELLO), neither),
+        (
+            "a key and an endpoint",
+            bytes(HELLO),
+            encrypt_options_with(
+                &kas,
+                &[("kasEndpoint", "https://relay.example.test".into())],
+            ),
+        ),
+        (
+            "a key and an algorithm",
+            bytes(HELLO),
+            encrypt_options_with(&kas, &[("algorithm", "rsa:2048".into())]),
+        ),
+        (
+            "a key without its pem",
+            bytes(HELLO),
+            encrypt_options_with(&kas, &[("kasPublicKey", key_without("pem"))]),
+        ),
+        (
+            "a key without its identifier",
+            bytes(HELLO),
+            encrypt_options_with(&kas, &[("kasPublicKey", key_without("kid"))]),
+        ),
+        (
+            "a key that is not an object",
+            bytes(HELLO),
+            encrypt_options_with(&kas, &[("kasPublicKey", "a pem".into())]),
+        ),
+        (
+            "attributes that are not a list",
+            bytes(HELLO),
+            encrypt_options_with(
+                &kas,
+                &[("attributes", "https://a.test/attr/b/value/c".into())],
+            ),
+        ),
+        (
+            "an attribute that is not a string",
+            bytes(HELLO),
+            encrypt_options_with(
+                &kas,
+                &[("attributes", js_sys::Array::of1(&1.into()).into())],
+            ),
+        ),
+        (
+            "a segment size that is not a whole number",
+            bytes(HELLO),
+            encrypt_options_with(&kas, &[("segmentSize", 1.5.into())]),
+        ),
+        (
+            "a negative segment size",
+            bytes(HELLO),
+            encrypt_options_with(&kas, &[("segmentSize", (-1).into())]),
+        ),
+        (
+            "a media type that is not a string",
+            bytes(HELLO),
+            encrypt_options_with(&kas, &[("mimeType", 1.into())]),
+        ),
+        (
+            "a plaintext that is not a Uint8Array",
+            "hello".into(),
+            encrypt_options_with(&kas, &[]),
+        ),
+    ];
+    for (name, plaintext, options) in cases {
+        let error = settled(encrypt(plaintext, options)).await.expect_err(name);
+        assert_failure(&error, "options");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn says_which_failure_a_call_to_encrypt_met_with_a_code() {
+    let kas = own_kas().await;
+    let endpoint_options = |fetch: Function| {
+        object(&[
+            ("kasUrl", "https://kas.example.test/kas".into()),
+            ("kasEndpoint", "https://relay.example.test/api".into()),
+            ("fetch", fetch.into()),
+        ])
+    };
+    let cases: Vec<(&str, JsValue, &str)> = vec![
+        (
+            "a KAS address that is not an address",
+            encrypt_options_with(&kas, &[("kasUrl", "not an address".into())]),
+            "encrypt",
+        ),
+        (
+            "an attribute that is not an attribute value",
+            encrypt_options_with(
+                &kas,
+                &[("attributes", js_sys::Array::of1(&"secret".into()).into())],
+            ),
+            "encrypt",
+        ),
+        (
+            "a segment size of nothing",
+            encrypt_options_with(&kas, &[("segmentSize", 0.into())]),
+            "encrypt",
+        ),
+        (
+            "a key without an identifier",
+            encrypt_options_with(
+                &kas,
+                &[(
+                    "kasPublicKey",
+                    object(&[("pem", field(&kas, "publicKeyPem")), ("kid", "".into())]),
+                )],
+            ),
+            "encrypt",
+        ),
+        (
+            "a key that is not a key",
+            encrypt_options_with(
+                &kas,
+                &[(
+                    "kasPublicKey",
+                    object(&[("pem", "not a key".into()), ("kid", "r1".into())]),
+                )],
+            ),
+            "encrypt",
+        ),
+        (
+            "a network that fails",
+            endpoint_options(failing("fetch failed")),
+            "kas_network",
+        ),
+        (
+            "a KAS that cannot answer",
+            endpoint_options(answering(503, "")),
+            "kas_network",
+        ),
+        (
+            "a KAS that refuses",
+            endpoint_options(answering(
+                403,
+                r#"{"code":"permission_denied","message":"no"}"#,
+            )),
+            "kas_refused",
+        ),
+        (
+            "an answer that is not the protocol's",
+            endpoint_options(answering(200, "<html>a proxy's page</html>")),
+            "kas_protocol",
+        ),
+        (
+            "plain http to another machine",
+            object(&[
+                ("kasUrl", "https://kas.example.test/kas".into()),
+                ("kasEndpoint", "http://relay.example.test/api".into()),
+                ("fetch", field(&kas, "fetch")),
+            ]),
+            "kas_insecure_endpoint",
+        ),
+    ];
+    for (name, options, code) in cases {
+        let error = settled(encrypt(bytes(HELLO), options))
+            .await
+            .expect_err(name);
+        assert_failure(&error, code);
     }
     assert!(requests(&kas).is_empty(), "the KAS was asked");
 }

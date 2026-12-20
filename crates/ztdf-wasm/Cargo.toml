@@ -34,5 +34,6 @@ wasm-bindgen-futures = "=0.4.80"
 getrandom = { version = "0.4.4", features = ["wasm_js"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+base64 = "0.23.1"
 rawzip = "0.5.3"
 wasm-bindgen-test = "=0.3.80"

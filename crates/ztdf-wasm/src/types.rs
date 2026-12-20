@@ -5,6 +5,53 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = r#"
+/** The public key of a KAS, as the object is wrapped for it. */
+export interface KasPublicKey {
+  /** A PEM `PUBLIC KEY`, or a `CERTIFICATE` that holds the key. */
+  pem: string;
+  /** The identifier that the KAS gave the key, which the object records. */
+  kid: string;
+}
+
+/**
+ * What `encrypt` takes besides the plaintext: the KAS that the object is
+ * for, and its key, which comes from `kasPublicKey`, or from the KAS itself,
+ * when `kasEndpoint` is given.
+ */
+export interface EncryptOptions {
+  /**
+   * The KAS's own address, which the object records. The readers send their key
+   * requests to it, unless they are told another place. It is never contacted.
+   */
+  kasUrl: string;
+  /** The key of the KAS, which the caller knows and trusts. */
+  kasPublicKey?: KasPublicKey;
+  /**
+   * Where the KAS's Connect service is served, to ask it for its public key.
+   * The call is public: no token is sent. A redirect is not followed. An
+   * alternative to `kasPublicKey`.
+   */
+  kasEndpoint?: string;
+  /**
+   * The algorithm of the key to ask the KAS for, as the KAS names it:
+   * `rsa:2048` by default, `rsa:4096`, `ec:secp256r1` or `ec:secp384r1`. It goes
+   * with `kasEndpoint`: a key that the caller gives says its own algorithm.
+   */
+  algorithm?: string;
+  /**
+   * The attribute values that a reader must hold, as fully qualified names such
+   * as `https://example.com/attr/level/value/secret`. They are recorded as they
+   * are given: the key is wrapped for the KAS named here.
+   */
+  attributes?: string[];
+  /** The media type of the plaintext, recorded in the object. */
+  mimeType?: string;
+  /** The number of plaintext bytes in a segment, 2 MiB by default. */
+  segmentSize?: number;
+  /** The `fetch` that sends the request for the key: the global one by default. */
+  fetch?: typeof fetch;
+}
+
 /** What `decrypt` takes besides the object. */
 export interface DecryptOptions {
   /**

@@ -42,6 +42,51 @@ pub(crate) fn required_string(object: &JsValue, name: &str) -> Result<String, Js
     string(object, name)?.ok_or_else(|| options(&format!("{name} is required")))
 }
 
+/// The option `name`, which must be an object if it is given.
+pub(crate) fn nested(object: &JsValue, name: &str) -> Result<Option<JsValue>, JsValue> {
+    given(object, name)?
+        .map(|value| {
+            if value.is_object() {
+                Ok(value)
+            } else {
+                Err(options(&format!("{name} must be an object")))
+            }
+        })
+        .transpose()
+}
+
+/// The option `name`, which must be a whole number of 0 or more if it is
+/// given.
+pub(crate) fn count(object: &JsValue, name: &str) -> Result<Option<usize>, JsValue> {
+    given(object, name)?
+        .map(|value| {
+            value
+                .as_f64()
+                .filter(|number| number.fract() == 0.0 && *number >= 0.0)
+                .map(|number| number as usize)
+                .ok_or_else(|| options(&format!("{name} must be a whole number of 0 or more")))
+        })
+        .transpose()
+}
+
+/// The option `name`, which must be a list of strings if it is given.
+pub(crate) fn strings(object: &JsValue, name: &str) -> Result<Option<Vec<String>>, JsValue> {
+    given(object, name)?
+        .map(|value| {
+            if !js_sys::Array::is_array(&value) {
+                return Err(options(&format!("{name} must be a list of strings")));
+            }
+            js_sys::Array::from(&value)
+                .iter()
+                .map(|item| {
+                    item.as_string()
+                        .ok_or_else(|| options(&format!("{name} must be a list of strings")))
+                })
+                .collect()
+        })
+        .transpose()
+}
+
 /// The `fetch` that the call uses: the option's, or the global one, which a
 /// window, a worker and Node.js all have.
 pub(crate) fn fetch(object: &JsValue) -> Result<Function, JsValue> {
