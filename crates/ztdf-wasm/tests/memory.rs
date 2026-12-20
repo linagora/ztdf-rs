@@ -38,10 +38,11 @@ async fn holds_the_work_within_about_three_times_the_size_of_the_plaintext() {
     let after_decrypt = memory_bytes();
 
     assert_eq!(Uint8Array::from(opened).length(), PLAINTEXT_BYTES);
-    // About three times the plaintext (it measures 3.05 for 16 MiB and for 32
-    // MiB), and a sixth of it for the code, the keys and the stack of the
-    // module, which a browser's run adds to. The archive's buffer that doubled
-    // as it filled took five times.
+    // What a call asks the host for before it begins, three times the plaintext
+    // and an eighth, with the code, the keys and the stack of the module, which
+    // a browser's run adds to (in Node.js it measures 3.21 for 16 MiB and 3.17
+    // for 32 MiB). The archive's buffer that doubled as it filled took five
+    // times.
     let most = PLAINTEXT_BYTES / 2 * 7;
     assert!(
         after_encrypt <= most,

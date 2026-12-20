@@ -8,7 +8,10 @@
 #                      stand-in KAS: encrypt, decrypt, the code of a failure
 #   require.cjs        the same from CommonJS
 #   redirect.mjs       an endpoint that redirects, with the fetch of Node.js: no
-#                      request may go further
+#                      request may go further, and no answer that a fetch of the
+#                      program followed it to is taken
+#   memory.mjs         a host that gives the module less memory than a call
+#                      needs: the call is refused, and does not hang
 #   consumer.ts        a TypeScript project, for Node.js (the entry that the
 #                      node condition selects) and for a browser (the other),
 #                      which tsc checks
@@ -71,6 +74,7 @@ npm install --no-save --ignore-scripts --silent "$tarball"
 node import.mjs
 node require.cjs
 node redirect.mjs
+node memory.mjs
 npx --no-install tsc -p tsconfig.json
 echo "ok: tsc, for Node.js"
 npx --no-install tsc -p tsconfig.browser.json

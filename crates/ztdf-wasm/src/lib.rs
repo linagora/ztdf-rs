@@ -76,13 +76,33 @@ const MOST_TO_ENCRYPT: usize = 256 << 20;
 const MOST_TO_DECRYPT: usize = MOST_TO_ENCRYPT + MOST_TO_ENCRYPT / 8;
 
 /// The bytes that the caller hands over, copied into the memory of the module,
-/// if there are no more than `limit`: the copy is not made for more.
+/// if there are no more than `limit`, and if the host gives the module the
+/// memory that the call needs for them: the copy is not made otherwise.
 fn take_bytes(value: &JsValue, what: &str, limit: usize) -> Result<Vec<u8>, JsValue> {
     let bytes = options::bytes(value, what)?;
-    if bytes.length() as usize > limit {
+    let len = bytes.length() as usize;
+    if len > limit {
         return Err(error::too_large(what, limit));
     }
+    make_room(len)?;
     Ok(bytes.to_vec())
+}
+
+/// Makes the module's memory grow to what a call needs for an input of `len`
+/// bytes, if the host gives it: a little more than three times the input, which
+/// a call takes when its segments are not small (docs/wasm-package.md). The
+/// memory never shrinks, so what is handed back at once is there for the work.
+///
+/// An allocation that fails ends the module's work with a trap, which no hook
+/// sees, and the promise of the call would never settle: the memory is asked
+/// for before the work, where the lack of it is an error to give the caller.
+fn make_room(len: usize) -> Result<(), JsValue> {
+    let needed = len * 3 + len / 8;
+    let mut room = Vec::<u8>::new();
+    let given = room.try_reserve_exact(needed);
+    // The compiler may leave out an allocation that nothing looks at.
+    std::hint::black_box(&room);
+    given.map_err(|_| error::out_of_memory(needed))
 }
 
 async fn encrypt_plaintext(plaintext: JsValue, options: JsValue) -> Result<JsValue, JsValue> {

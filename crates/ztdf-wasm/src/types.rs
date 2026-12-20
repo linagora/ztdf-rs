@@ -101,6 +101,7 @@ export type ZtdfErrorCode =
   | "aborted"
   | "panic"
   | "too_large"
+  | "out_of_memory"
   | "unknown";
 
 /** What check an object failed, for the code `integrity`. */

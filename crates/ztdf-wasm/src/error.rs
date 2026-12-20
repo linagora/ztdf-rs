@@ -49,6 +49,18 @@ pub(crate) fn too_large(what: &str, limit: usize) -> JsValue {
     error
 }
 
+/// A `ZtdfError` for a call that the host does not give the memory it needs:
+/// `needed` bytes, which the module asked for before it began.
+pub(crate) fn out_of_memory(needed: usize) -> JsValue {
+    failure(
+        "out_of_memory",
+        &format!(
+            "the host does not give the module the {} MiB of memory that the call needs",
+            needed.div_ceil(1 << 20)
+        ),
+    )
+}
+
 fn set(error: &JsValue, name: &str, value: &JsValue) {
     // The error is a plain object that the caller of this function has just
     // made: setting a field of it cannot fail.
