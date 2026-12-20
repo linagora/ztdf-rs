@@ -138,6 +138,24 @@ jobs:
           path: fuzz/artifacts/
           if-no-files-found: ignore
 
+  # The memory that the library frees, read by an allocator for the keys that it
+  # made: a crate of its own, outside the workspace, because its allocator needs
+  # `unsafe` code that the workspace forbids. It needs stable Rust only.
+  # docs/key-hygiene.md says what it looks for and what it cannot see.
+  heap-wiping:
+    name: Wiping of freed memory
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the stable toolchain
+        run: rustup toolchain install stable --profile minimal -c rustfmt -c clippy && rustup default stable
+      - name: Check the format and the lints of the crate
+        run: |
+          cargo fmt --manifest-path heap-wiping/Cargo.toml --check
+          cargo clippy --manifest-path heap-wiping/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Look at the memory that the library frees
+        run: cargo test --manifest-path heap-wiping/Cargo.toml --locked
+
   dco:
     name: Developer Certificate of Origin
     if: github.event_name == 'pull_request'
