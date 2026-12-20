@@ -50,6 +50,12 @@ export interface EncryptOptions {
   segmentSize?: number;
   /** The `fetch` that sends the request for the key: the global one by default. */
   fetch?: typeof fetch;
+  /**
+   * Aborts the call: the promise rejects with the code `aborted` at once, and
+   * the request is told through the signal that it is given. The work that is
+   * under way in the module is not interrupted: it stops at its next step.
+   */
+  signal?: AbortSignal;
 }
 
 /** What `decrypt` takes besides the object. */
@@ -72,6 +78,12 @@ export interface DecryptOptions {
   token?: string | ((kasUrl: string) => string | Promise<string>);
   /** The `fetch` that sends the request: the global one by default. */
   fetch?: typeof fetch;
+  /**
+   * Aborts the call: the promise rejects with the code `aborted` at once, and
+   * the request is told through the signal that it is given. The work that is
+   * under way in the module is not interrupted: it stops at its next step.
+   */
+  signal?: AbortSignal;
 }
 
 /** Which failure a `ZtdfError` is. */
@@ -86,6 +98,7 @@ export type ZtdfErrorCode =
   | "integrity"
   | "encrypt"
   | "options"
+  | "aborted"
   | "too_large"
   | "unknown";
 

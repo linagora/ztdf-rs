@@ -27,6 +27,13 @@ extern "C" {
     async fn make_kas(options: &JsValue) -> Result<JsValue, JsValue>;
     fn answering(status: u16, text: &str) -> Function;
     fn failing(message: &str) -> Function;
+    #[wasm_bindgen(js_name = hangingFetch)]
+    fn hanging_fetch(obeys: bool) -> JsValue;
+    #[wasm_bindgen(js_name = abortedSignal)]
+    fn aborted_signal() -> JsValue;
+    #[wasm_bindgen(js_name = abortController)]
+    fn abort_controller() -> JsValue;
+    fn within(ms: u32, promise: Promise) -> Promise;
 }
 
 /// A JavaScript object of these fields, as a caller writes an options object.
@@ -451,9 +458,14 @@ async fn refuses_a_call_that_is_not_made_as_the_typings_say() {
         ("token", "secret-token".into()),
         ("fetch", field(&kas, "fetch")),
     ]);
-    let cases: [(&str, JsValue, JsValue); 6] = [
+    let cases: [(&str, JsValue, JsValue); 7] = [
         ("no options", bytes(HELLO_OBJECT), JsValue::UNDEFINED),
         ("no endpoint", bytes(HELLO_OBJECT), no_endpoint),
+        (
+            "a signal that is not a signal",
+            bytes(HELLO_OBJECT),
+            options_with(&kas, &[("signal", "abort".into())]),
+        ),
         (
             "an endpoint that is not a string",
             bytes(HELLO_OBJECT),
@@ -753,6 +765,11 @@ async fn refuses_a_call_to_encrypt_that_is_not_made_as_the_typings_say() {
             "hello".into(),
             encrypt_options_with(&kas, &[]),
         ),
+        (
+            "a signal that is not a signal",
+            bytes(HELLO),
+            encrypt_options_with(&kas, &[("signal", JsValue::from(true))]),
+        ),
     ];
     for (name, plaintext, options) in cases {
         let error = settled(encrypt(plaintext, options)).await.expect_err(name);
@@ -851,4 +868,107 @@ async fn says_which_failure_a_call_to_encrypt_met_with_a_code() {
         assert_failure(&error, code);
     }
     assert!(requests(&kas).is_empty(), "the KAS was asked");
+}
+
+/// Aborts the controller, as a caller does: by calling its method `abort`.
+fn abort(controller: &JsValue) {
+    Reflect::get(controller, &"abort".into())
+        .expect("a controller has a method abort")
+        .unchecked_into::<Function>()
+        .call0(controller)
+        .expect("a controller aborts");
+}
+
+/// How long a call that waits for the KAS has to give up once its signal
+/// aborts: far more than it takes, so that only a call that never gives up
+/// fails the test.
+const GIVE_UP_WITHIN_MS: u32 = 5_000;
+
+#[wasm_bindgen_test]
+async fn gives_up_at_once_on_a_signal_that_is_aborted_already() {
+    let kas = own_kas().await;
+    let (token, asked) = token_function();
+    let to_encrypt = object(&[
+        ("kasUrl", "https://kas.example.test/kas".into()),
+        ("kasEndpoint", "https://relay.example.test/api".into()),
+        ("fetch", field(&kas, "fetch")),
+        ("signal", aborted_signal()),
+    ]);
+    let to_decrypt = options_with(
+        &kas,
+        &[
+            ("signal", aborted_signal()),
+            ("token", token.as_ref().clone()),
+        ],
+    );
+
+    let error = settled(encrypt(bytes(HELLO), to_encrypt))
+        .await
+        .expect_err("the call is aborted");
+    assert_failure(&error, "aborted");
+    let error = settled(decrypt(bytes(HELLO_OBJECT), to_decrypt))
+        .await
+        .expect_err("the call is aborted");
+    assert_failure(&error, "aborted");
+
+    assert!(requests(&kas).is_empty(), "the KAS was asked");
+    assert!(asked.borrow().is_empty(), "the token function was called");
+}
+
+#[wasm_bindgen_test]
+async fn stops_waiting_for_the_kas_when_the_signal_aborts_and_tells_the_fetch() {
+    let cases = [
+        ("the key of the object", true),
+        ("the key of the KAS", true),
+        // The call does not wait for a fetch that takes no notice of the signal.
+        (
+            "the key of the object, from a fetch deaf to the signal",
+            false,
+        ),
+    ];
+    for (what, obeys) in cases {
+        let hanging = hanging_fetch(obeys);
+        let controller = abort_controller();
+        let signal = field(&controller, "signal");
+        let call = if what.starts_with("the key of the object") {
+            decrypt(
+                bytes(HELLO_OBJECT),
+                object(&[
+                    ("kasEndpoint", "https://relay.example.test/api".into()),
+                    ("token", "secret-token".into()),
+                    ("fetch", field(&hanging, "fetch")),
+                    ("signal", signal),
+                ]),
+            )
+        } else {
+            encrypt(
+                bytes(HELLO),
+                object(&[
+                    ("kasUrl", "https://kas.example.test/kas".into()),
+                    ("kasEndpoint", "https://relay.example.test/api".into()),
+                    ("fetch", field(&hanging, "fetch")),
+                    ("signal", signal),
+                ]),
+            )
+        };
+
+        // The KAS is asked, and does not answer.
+        JsFuture::from(field(&hanging, "called").unchecked_into::<Promise>())
+            .await
+            .unwrap_or_else(|error| panic!("{what}: the KAS is not asked: {error:?}"));
+        abort(&controller);
+
+        let error = settled(within(GIVE_UP_WITHIN_MS, call))
+            .await
+            .expect_err(what);
+        assert_failure(&error, "aborted");
+        if obeys {
+            // The request itself was told, as a `fetch` is by the signal that it
+            // gets.
+            let cancelled = field(&hanging, "cancelled").unchecked_into::<Promise>();
+            JsFuture::from(within(GIVE_UP_WITHIN_MS, cancelled))
+                .await
+                .unwrap_or_else(|error| panic!("{what}: {error:?}"));
+        }
+    }
 }

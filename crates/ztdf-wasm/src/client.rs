@@ -85,9 +85,7 @@ impl Client {
         Ok(Self {
             endpoint: options::required_string(options, "kasEndpoint")?,
             token: TokenSource::from_options(options)?,
-            transport: FetchTransport {
-                fetch: options::fetch(options)?,
-            },
+            transport: FetchTransport::from_options(options)?,
             token_failure: RefCell::new(None),
         })
     }

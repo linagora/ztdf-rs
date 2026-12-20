@@ -132,16 +132,51 @@ export const failing = (message) => async () => {
 
 /**
  * A `fetch` that never answers, and says when it was called: as one that waits
- * for a KAS that does not come, until its `signal` aborts it, as a `fetch` does.
- * `called` is a promise that settles when the first request is made.
+ * for a KAS that does not come, until its `signal` aborts it, as a `fetch` does
+ * (unless `obeys` is false: one that takes no notice of its signal). `called` is
+ * a promise that settles with the address of the first request when it is
+ * made, and `cancelled` one that settles when the signal that the request was
+ * given aborts.
  */
-export function hangingFetch() {
+export function hangingFetch(obeys = true) {
   let started;
+  let stopped;
   const called = new Promise((resolve) => (started = resolve));
+  const cancelled = new Promise((resolve) => (stopped = resolve));
   const hanging = (url, init = {}) =>
     new Promise((_, reject) => {
       started(String(url));
-      init.signal?.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+      if (!obeys) return;
+      init.signal?.addEventListener(
+        'abort',
+        () => {
+          stopped(true);
+          reject(init.signal.reason);
+        },
+        { once: true },
+      );
     });
-  return { fetch: hanging, called };
+  return { fetch: hanging, called, cancelled };
+}
+
+/** A signal that is aborted already. */
+export function abortedSignal() {
+  const controller = new AbortController();
+  controller.abort();
+  return controller.signal;
+}
+
+/** An `AbortController`, which a test aborts when it wants to. */
+export const abortController = () => new AbortController();
+
+/**
+ * What the promise settles with, or a rejection once `ms` milliseconds have
+ * passed: a call that never settles fails its test, and does not stall the run.
+ */
+export function within(ms, promise) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`nothing settled within ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }

@@ -15,10 +15,23 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use ztdf::opentdf::{HttpRequest, HttpResponse, HttpTransport, TransportError};
 
-/// The `fetch` of the options.
+use crate::options;
+
+/// The `fetch` of the options, and the signal that goes with each request.
 #[derive(Clone)]
 pub(crate) struct FetchTransport {
-    pub(crate) fetch: Function,
+    fetch: Function,
+    signal: Option<JsValue>,
+}
+
+impl FetchTransport {
+    /// The transport for the options of a call.
+    pub(crate) fn from_options(options: &JsValue) -> Result<Self, JsValue> {
+        Ok(Self {
+            fetch: options::fetch(options)?,
+            signal: options::signal(options)?,
+        })
+    }
 }
 
 /// What a rejection or an exception says, as text.
@@ -44,6 +57,9 @@ impl FetchTransport {
         Reflect::set(&init, &"redirect".into(), &"error".into())?;
         Reflect::set(&init, &"headers".into(), &headers)?;
         Reflect::set(&init, &"body".into(), &Uint8Array::from(&request.body[..]))?;
+        if let Some(signal) = &self.signal {
+            Reflect::set(&init, &"signal".into(), signal)?;
+        }
 
         let response = self
             .fetch

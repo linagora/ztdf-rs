@@ -99,6 +99,23 @@ pub(crate) fn fetch(object: &JsValue) -> Result<Function, JsValue> {
         .map_err(|_| options("there is no fetch: give one in the options"))
 }
 
+/// The option `signal`, which must be an `AbortSignal` if it is given: what
+/// tells whether it is aborted, and takes listeners, as the signals of any
+/// realm do.
+pub(crate) fn signal(object: &JsValue) -> Result<Option<JsValue>, JsValue> {
+    let Some(signal) = given(object, "signal")? else {
+        return Ok(None);
+    };
+    let is_signal = signal.is_object()
+        && get(&signal, "aborted")?.as_bool().is_some()
+        && get(&signal, "addEventListener")?.is_function();
+    if is_signal {
+        Ok(Some(signal))
+    } else {
+        Err(options("signal must be an AbortSignal"))
+    }
+}
+
 /// The bytes that the caller hands over, which must be a `Uint8Array`: the
 /// type of whatever realm the caller lives in, which `instanceof` could not
 /// tell for an array from another window or another context of Node.js.

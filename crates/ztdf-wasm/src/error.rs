@@ -24,6 +24,11 @@ pub(crate) fn options(message: &str) -> JsValue {
     failure("options", message)
 }
 
+/// A `ZtdfError` for a call that the caller's signal ended.
+pub(crate) fn aborted() -> JsValue {
+    failure("aborted", "the call was aborted: its signal says so")
+}
+
 fn set(error: &JsError, name: &str, value: &JsValue) {
     // The error is a plain object that this function has just made: setting a
     // field of it cannot fail.

@@ -6,6 +6,7 @@
 //! security policy must allow for it.
 #![cfg(target_arch = "wasm32")]
 
+mod call;
 mod client;
 mod error;
 mod options;
@@ -14,7 +15,6 @@ mod types;
 
 use js_sys::{Promise, Uint8Array};
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::future_to_promise;
 use ztdf::opentdf::{KasEndpoint, OpenTdfPublicKeys};
 use ztdf::{EncryptOptions, Error, KeyAlgorithm, Tdf, WrappingKey};
 
@@ -46,9 +46,7 @@ async fn wrapping_key(options: &JsValue) -> Result<WrappingKey, JsValue> {
                 .unwrap_or("rsa:2048")
                 .parse::<KeyAlgorithm>()
                 .map_err(|error| error::from_library(&Error::Encrypt(error)))?;
-            let transport = FetchTransport {
-                fetch: options::fetch(options)?,
-            };
+            let transport = FetchTransport::from_options(options)?;
             let kas = OpenTdfPublicKeys::new(transport, KasEndpoint::new(endpoint));
             WrappingKey::fetch(&kas, algorithm)
                 .await
@@ -98,7 +96,7 @@ pub fn encrypt(
     #[wasm_bindgen(unchecked_param_type = "Uint8Array")] plaintext: JsValue,
     #[wasm_bindgen(unchecked_param_type = "EncryptOptions")] options: JsValue,
 ) -> Promise {
-    future_to_promise(encrypt_plaintext(plaintext, options))
+    call::spawn(&options, encrypt_plaintext(plaintext, options.clone()))
 }
 
 async fn decrypt_object(object: JsValue, options: JsValue) -> Result<JsValue, JsValue> {
@@ -126,5 +124,5 @@ pub fn decrypt(
     #[wasm_bindgen(unchecked_param_type = "Uint8Array")] object: JsValue,
     #[wasm_bindgen(unchecked_param_type = "DecryptOptions")] options: JsValue,
 ) -> Promise {
-    future_to_promise(decrypt_object(object, options))
+    call::spawn(&options, decrypt_object(object, options.clone()))
 }
