@@ -34,6 +34,7 @@ The library is written from the public specification and protocol definitions of
   7. What the command line tool does with what was made to be wrong, with no platform: `crates/ztdf-cli/tests/inspect.rs` runs it on a fixture whose manifest is changed, and holds that it refuses the object as a tool does, and does not fall over. `crates/ztdf-cli/tests/redirect.rs` gives it an endpoint that redirects, and holds that it goes no further.
   8. Whether a key is wiped. The memory that the library frees is read, for the keys that it made, by an allocator: `heap-wiping/`, a crate of its own, outside the workspace, because the allocator needs `unsafe` code, which the workspace forbids. The features of the dependencies that do the wiping are held on by `crates/ztdf/tests/wiping.rs`, which stops compiling when one is taken out. [docs/key-hygiene.md](docs/key-hygiene.md) says what each checks, and what no test sees: the stack, the registers, and the time that a comparison takes.
   9. What the readers make of bytes that nobody wrote, by the fuzz targets of `fuzz/`, which CI runs for a bounded time on every push ([docs/fuzzing.md](docs/fuzzing.md)). What fuzzing finds gets its test first, at one of the seams above, and its input is added to the seeds.
+  10. What the WebAssembly package does where it runs, which no native test sees: the tests of `crates/ztdf-wasm/tests` in Node.js and in headless Chrome and Firefox, as a page and as a worker, with a stand-in KAS behind the injected `fetch`, including known-answer vectors, the panic that must reject the pending call, and the limits of size (`ci/wasm/test-module.sh`); a page under the content security policy of the documentation, with the KAS on another origin (`ci/wasm/test-csp.sh`); the installed package, from Node.js, `tsc` and Vite, with an endpoint that redirects and a module that the host gives too little memory (`ci/wasm/test-package.sh`); two builds of one commit, which must be the same (`ci/wasm/reproduce.sh`); and a real platform, in both directions (`ci/wasm/test-interop.sh`). CI runs them in the job "WebAssembly package", and in "Interoperability with OpenTDF" for the last. [docs/wasm-package.md](docs/wasm-package.md) says what each is for, and the job's pins and installer have offline tests: `ci/wasm/test-offline.sh`.
 
   Known-answer vectors for cryptography come with their source.
 - Before you push, run:
@@ -48,11 +49,14 @@ The library is written from the public specification and protocol definitions of
   cargo clippy --manifest-path heap-wiping/Cargo.toml --all-targets -- -D warnings
   cargo test --manifest-path heap-wiping/Cargo.toml
   ci/xtest/test-offline.sh
+  ci/wasm/test-offline.sh
   ci/interop/stack.sh up && ci/interop/test.sh   # needs Docker
   ci/fuzz/run.sh                                 # when you change what the library reads: needs a nightly toolchain
   ```
 
-  The fuzz crate and `heap-wiping/` are not members of the workspace, so that `--workspace` does not reach them: the lines for them are their own. The images of the interoperability stack are pinned by digest, and `otdfctl` by version and checksum: change a pin deliberately, and say so in the commit.
+  When you change `crates/ztdf-wasm`, or what it builds on, also run `ci/wasm/install.sh && ci/wasm/test-module.sh` (it needs Node.js, and Chrome and Firefox with their drivers, whose paths are `CHROMEDRIVER` and `GECKODRIVER`; `WASM_BROWSERS=` leaves the browsers out), `cargo clippy -p ztdf-wasm --target wasm32-unknown-unknown --all-targets -- -D warnings`, and, for what a page or an installation sees, `ci/wasm/build.sh` with `ci/wasm/test-package.sh` and `ci/wasm/test-csp.sh`.
+
+  The fuzz crate and `heap-wiping/` are not members of the workspace, so that `--workspace` does not reach them: the lines for them are their own. The images of the interoperability stack are pinned by digest, and `otdfctl` by version and checksum: change a pin deliberately, and say so in the commit. The tools of the WebAssembly job are pinned in `ci/wasm/pins.env`, `ci/wasm/wasm-bindgen.sha256` and `ci/wasm/smoke/package-lock.json`.
 
 - The workspace forbids `unsafe` code.
 - In the library's code (`crates/ztdf/src`), a key, a share of a key or any other secret lives in a type that wipes itself, and a value that a key makes or vouches for is compared with `crypto::equal`, never with `==`. The tests, the command line tool and the crates outside the workspace are not held to it. No test sees the stack, or the time that a comparison takes whatever its values are, so types and review hold those: [docs/key-hygiene.md](docs/key-hygiene.md) lists what each secret lives in and every comparison, and a change that makes a new key adds it to the strings that `heap-wiping/` looks for.

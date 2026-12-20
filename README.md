@@ -2,7 +2,7 @@
 
 A Rust implementation of the client side of the Zero Trust Data Format (ZTDF), compiled to WebAssembly for browsers and Node.js, with a command line tool. The objects it writes open with OpenTDF's SDKs, and the objects they write open with it.
 
-**Status:** the first feature works. The command line tool decrypts the TDF 4.3.0 objects that OpenTDF's SDKs write, through the KAS of an OpenTDF platform: CI runs OpenTDF's cross-SDK test suite with the library as one more SDK, against the Go, Java and JavaScript SDKs ([docs/cross-sdk-suite.md](docs/cross-sdk-suite.md)). The library and the command line tool also write TDF 4.3.0 objects, wrapped for an RSA key of the KAS, or for its P-256 or P-384 key, and the tool inspects objects. The hybrid key type, split keys, the P-521 curve and the WebAssembly package are still to come. Nothing is published yet.
+**Status:** the first feature works. The command line tool decrypts the TDF 4.3.0 objects that OpenTDF's SDKs write, through the KAS of an OpenTDF platform: CI runs OpenTDF's cross-SDK test suite with the library as one more SDK, against the Go, Java and JavaScript SDKs ([docs/cross-sdk-suite.md](docs/cross-sdk-suite.md)). The library and the command line tool also write TDF 4.3.0 objects, wrapped for an RSA key of the KAS, or for its P-256 or P-384 key, and the tool inspects objects. The WebAssembly package, `encrypt` and `decrypt` for browsers and Node.js, is built and tested by CI, in Chrome, Firefox and Node.js, and against a real platform ([docs/wasm-package.md](docs/wasm-package.md)). The hybrid key type, split keys and the P-521 curve are still to come. Nothing is published yet.
 
 ## Goals
 
@@ -21,7 +21,7 @@ The library is written from the public specification and protocol definitions, w
 | Package | Contents |
 | --- | --- |
 | `ztdf` (crate) | the format, the cryptography and the KAS client interface |
-| `@linagora/ztdf` (npm, to come) | the WebAssembly package for browsers and Node.js |
+| `@linagora/ztdf` (npm, to come) | the WebAssembly package for browsers and Node.js: [docs/wasm-package.md](docs/wasm-package.md) |
 
 The command line tool is `ztdf`, from the `ztdf-cli` crate.
 
@@ -83,6 +83,13 @@ The cross-SDK suite job has offline tests, which need neither Docker nor a netwo
 
 ```sh
 ci/xtest/test-offline.sh
+```
+
+The WebAssembly package has a job of its own, with its tools pinned. Its offline tests need no network, and CI runs them on every push; building and testing the package itself needs the `wasm32-unknown-unknown` target, Node.js, and Chrome and Firefox with their drivers, and [docs/wasm-package.md](docs/wasm-package.md) says what each script checks:
+
+```sh
+ci/wasm/test-offline.sh
+ci/wasm/install.sh && ci/wasm/build.sh && ci/wasm/test-module.sh
 ```
 
 The fuzz targets are a crate of their own, which is not part of the workspace: they need a nightly toolchain and a C++ compiler. CI runs each for 30 seconds on every push, and [docs/fuzzing.md](docs/fuzzing.md) says how to run them for longer:
