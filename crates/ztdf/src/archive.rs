@@ -1,10 +1,10 @@
 //! The Zip archive that holds a TDF object: a manifest and a payload, stored.
 
-use std::io::Read;
+use std::io::{Read, Write as _};
 
-use rawzip::{CompressionMethod, ZipArchive, ZipSliceArchive};
+use rawzip::{CompressionMethod, ZipArchive, ZipArchiveWriter, ZipSliceArchive};
 
-use crate::Error;
+use crate::{EncryptError, Error};
 
 /// A Zip archive in memory.
 pub(crate) struct Archive<'a> {
@@ -76,4 +76,29 @@ impl<'a> Archive<'a> {
             .map_err(invalid)?;
         Ok(content)
     }
+}
+
+/// A Zip archive of stored entries, one after the other in the order given.
+///
+/// This is `rawzip`'s own writer: each entry has a data descriptor, the
+/// timestamps are zero (the library needs no clock), and the 32-bit sizes and
+/// offsets give way to ZIP64 where they must. OpenTDF's Go, Java and JavaScript
+/// SDKs read it (docs/interop-notes.md, O20).
+pub(crate) fn write(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, EncryptError> {
+    let failed = |error: rawzip::Error| EncryptError::Archive(error.to_string());
+    let mut archive = ZipArchiveWriter::new(Vec::new());
+    for (name, data) in entries {
+        let (mut entry, config) = archive
+            .new_file(name)
+            .compression_method(CompressionMethod::STORE)
+            .start()
+            .map_err(failed)?;
+        let mut writer = config.wrap(&mut entry);
+        writer
+            .write_all(data)
+            .map_err(|error| EncryptError::Archive(error.to_string()))?;
+        let (_, descriptor) = writer.finish().map_err(failed)?;
+        entry.finish(descriptor).map_err(failed)?;
+    }
+    archive.finish().map_err(failed)
 }

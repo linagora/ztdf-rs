@@ -7,14 +7,9 @@ use aes_gcm::aead::inout::InOutBuf;
 use aes_gcm::{AeadInOut, Aes256Gcm, Key, KeyInit};
 use zeroize::Zeroizing;
 
-use crate::crypto::{decode_base64, equal, hmac_sha256};
+use crate::crypto::{IV_LEN, TAG_LEN, decode_base64, equal, hmac_sha256};
 use crate::manifest::IntegrityInformation;
 use crate::{Error, Integrity};
-
-/// The IV that starts a segment.
-const IV_LEN: usize = 12;
-/// The authentication tag that ends a segment.
-const TAG_LEN: usize = 16;
 
 /// Where a segment is in the payload, and how long its plaintext is.
 #[derive(Debug, Clone, Copy)]

@@ -57,7 +57,7 @@ pub(super) fn request_body(
 ) -> Result<Vec<u8>, KasError> {
     let key_access = request.key_access;
     let mut object = json!({
-        "type": key_access.kind,
+        "type": key_access.kind.as_str(),
         "url": key_access.url,
         "protocol": key_access.protocol,
         "wrappedKey": key_access.wrapped_key,

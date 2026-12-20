@@ -13,11 +13,11 @@ use crate::{Error, Integrity, KasError, KeyAccessClient, UnwrapRequest};
 
 /// The names a TDF archive gives its manifest. OpenTDF's tools write the
 /// first one; the specification names the second.
-const MANIFEST_NAMES: [&str; 2] = ["0.manifest.json", "manifest.json"];
+pub(crate) const MANIFEST_NAMES: [&str; 2] = ["0.manifest.json", "manifest.json"];
 
 /// The largest manifest read. At 2 MiB a segment, it holds the segments of
 /// objects of hundreds of gigabytes.
-const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
 
 /// A TDF object: a manifest and an encrypted payload.
 #[derive(Clone)]
@@ -50,6 +50,16 @@ impl Tdf {
             .map_err(|error| Error::Manifest(error.to_string()))?;
         let payload = archive.read(&[manifest.payload.url.as_str()], u64::MAX)?;
         Ok(Self { manifest, payload })
+    }
+
+    /// An object made of a manifest and the payload that it describes.
+    pub(crate) fn from_parts(manifest: Manifest, payload: Vec<u8>) -> Self {
+        Self { manifest, payload }
+    }
+
+    /// The encrypted payload.
+    pub(crate) fn payload_bytes(&self) -> &[u8] {
+        &self.payload
     }
 
     /// The object's manifest.

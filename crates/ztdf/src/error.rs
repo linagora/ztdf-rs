@@ -1,14 +1,15 @@
-//! The ways in which reading an object can fail.
+//! The ways in which reading or writing an object can fail.
 //!
 //! The errors tell apart what a caller has to treat differently: an object that
 //! is not a TDF, an object this version cannot read yet, an object that was
-//! tampered with, and a KAS that did not release the key.
+//! tampered with, a KAS that did not release the key, and what cannot be
+//! written: a key or an option that cannot be used.
 
 use core::fmt;
 
 use crate::KasError;
 
-/// Why an object could not be decrypted.
+/// Why an object could not be decrypted, or written.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
@@ -25,6 +26,9 @@ pub enum Error {
     /// A check on the object failed: it was tampered with, or it is corrupt.
     /// No plaintext was released.
     Integrity(Integrity),
+    /// The object could not be written: a key or an option that cannot be used,
+    /// or a plaintext that is too long.
+    Encrypt(EncryptError),
 }
 
 /// A feature of the format that this version does not support.
@@ -51,6 +55,47 @@ pub enum Unsupported {
         /// What the manifest holds.
         found: String,
     },
+}
+
+/// Why an object could not be written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EncryptError {
+    /// What was given as the KAS's key is not a public key or a certificate
+    /// that can be read: it is not PEM, its label is another one, or its
+    /// content is damaged.
+    InvalidKey(String),
+    /// The KAS's key can be read, but objects are not wrapped for keys of its
+    /// kind: an RSA key of fewer than 2048 bits, an elliptic curve that is not
+    /// supported, another type of key.
+    UnsupportedKey(String),
+    /// The KAS's key has no identifier. Every object that the SDKs write
+    /// records the identifier of the key that wrapped its key
+    /// (docs/interop-notes.md, O21), and the library writes none without it.
+    MissingKeyId,
+    /// An attribute is not the fully qualified name of an attribute value,
+    /// `https://<namespace>/attr/<name>/value/<value>`. The value is the
+    /// attribute as it was given.
+    InvalidAttribute(String),
+    /// An option has a value that cannot be used: the text says which, and why.
+    InvalidOption(String),
+    /// The plaintext is too long to be written as one object for now.
+    TooLarge {
+        /// The longest plaintext that is written, in bytes.
+        limit: u64,
+    },
+    /// The source of random bytes failed.
+    Random(String),
+    /// The key could not be wrapped for the KAS's key.
+    Wrap(String),
+    /// A segment of the payload could not be encrypted.
+    Segment(String),
+    /// The policy could not be written as JSON.
+    Policy(String),
+    /// The manifest could not be written as JSON.
+    Manifest(String),
+    /// The archive could not be written.
+    Archive(String),
 }
 
 /// A check that an object failed.
@@ -92,6 +137,7 @@ impl fmt::Display for Error {
             Self::Unsupported(what) => write!(f, "unsupported: {what}"),
             Self::Kas(error) => write!(f, "key access failed: {error}"),
             Self::Integrity(check) => write!(f, "object refused: {check}"),
+            Self::Encrypt(reason) => write!(f, "cannot write the object: {reason}"),
         }
     }
 }
@@ -130,6 +176,39 @@ impl fmt::Display for Unsupported {
 
 impl core::error::Error for Unsupported {}
 
+impl fmt::Display for EncryptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidKey(reason) => write!(f, "the KAS's key cannot be read: {reason}"),
+            Self::UnsupportedKey(reason) => write!(f, "the KAS's key cannot be used: {reason}"),
+            Self::MissingKeyId => write!(
+                f,
+                "the KAS's key has no identifier (kid): the objects that the SDKs write record \
+                 the identifier of the key that wrapped their key, and so does the library"
+            ),
+            Self::InvalidAttribute(attribute) => write!(
+                f,
+                "{attribute:?} is not an attribute value: write it as \
+                 https://<namespace>/attr/<name>/value/<value>"
+            ),
+            Self::InvalidOption(reason) => f.write_str(reason),
+            Self::TooLarge { limit } => write!(
+                f,
+                "a plaintext of more than {limit} bytes is not written yet: an object of 2 GiB \
+                 or more waits for streaming (linagora/dcs-onlyoffice#302)"
+            ),
+            Self::Random(reason) => write!(f, "no random bytes: {reason}"),
+            Self::Wrap(reason) => write!(f, "the key could not be wrapped: {reason}"),
+            Self::Segment(reason) => write!(f, "a segment could not be encrypted: {reason}"),
+            Self::Policy(reason) => write!(f, "the policy could not be written: {reason}"),
+            Self::Manifest(reason) => write!(f, "the manifest could not be written: {reason}"),
+            Self::Archive(reason) => write!(f, "the archive could not be written: {reason}"),
+        }
+    }
+}
+
+impl core::error::Error for EncryptError {}
+
 impl fmt::Display for Integrity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -163,6 +242,12 @@ impl From<KasError> for Error {
 impl From<Unsupported> for Error {
     fn from(what: Unsupported) -> Self {
         Self::Unsupported(what)
+    }
+}
+
+impl From<EncryptError> for Error {
+    fn from(reason: EncryptError) -> Self {
+        Self::Encrypt(reason)
     }
 }
 

@@ -1,0 +1,139 @@
+{
+ "cases": [
+  {
+   "name": "rsa-2048",
+   "seed": "ztdf vector rsa-2048",
+   "key": "rsa-2048.pub.pem",
+   "kid": "r1",
+   "kas_url": "https://kas.example.test/kas",
+   "mime_type": "text/plain",
+   "attributes": [
+    "https://example.test/attr/level/value/secret",
+    "https://example.test/attr/team/value/blue"
+   ],
+   "segment_size": 16,
+   "plaintext_hex": "68656c6c6f2c207a7464662c207772697474656e207477696365206f7665723a2068656c6c6f2c207a7464660a",
+   "payload_hex": "d240edb4b6dc9ff12386769c4f248a555e4c12000b350c3d66195e4b8c02f4894f19e1b91bda0f5e5756a695e98c1f9714cd8d27d4f97929d11c035db6371fcfbfed25fd84ed372e27a9f341d7e37f2963f25430d7d02e25ae28d86d419e32a1b6ac4aae5c4cda1065e2413cf9ddf5997e1f9c04d81141e1b4287709e3921e100b",
+   "manifest": {
+    "schemaVersion": "4.3.0",
+    "payload": {
+     "type": "reference",
+     "url": "0.payload",
+     "protocol": "zip",
+     "isEncrypted": true,
+     "mimeType": "text/plain"
+    },
+    "encryptionInformation": {
+     "type": "split",
+     "keyAccess": [
+      {
+       "type": "wrapped",
+       "url": "https://kas.example.test/kas",
+       "protocol": "kas",
+       "wrappedKey": "TeInPB6KHdlnMUDbIvNYTUkts4xjVj5x5sU9dLcGJHK74oz2qYNPfnmWTSeTiD/RjCucXJmQ85iwAx2H9V3xIrkrQ948knZ51st2nR0/aMR5Hl0aW3/t/wfkRHqKQdL22RFo54HiIs8UL5+lIt58I/IQUH+cOzVztu16k+tysRhtta1CLlIkmB3TI6CQuMw+c4poRR0xqKMO0odf47Ai4MnVlL7CjPhBpfpew4eCuF3k0GVa+BfIDCXo6i8yfCz2I1lPf/5tog/f6qWrffkYTcRKSq1KC+vh77OGzC2fT57n9P13QyIA0TOxt98W95lsln1KpwoZoShRwz5wXVEhiw==",
+       "policyBinding": {
+        "alg": "HS256",
+        "hash": "NzFmYzI4MWNjMjkxOGU5NWFmYmJmYzI0N2VhZWViY2I1YWMxY2YzODQ1YzBiMjJkN2VlOWVkZWFiYWUzMmQ4ZQ=="
+       },
+       "kid": "r1",
+       "schemaVersion": "1.0"
+      }
+     ],
+     "method": {
+      "algorithm": "AES-256-GCM",
+      "iv": "",
+      "isStreamable": true
+     },
+     "integrityInformation": {
+      "rootSignature": {
+       "alg": "HS256",
+       "sig": "uPoixQ4N6GhfbNuCS3x0Xrb3dz+wATGIWL9Ug4CYbss="
+      },
+      "segmentHashAlg": "GMAC",
+      "segmentSizeDefault": 16,
+      "encryptedSegmentSizeDefault": 44,
+      "segments": [
+       {
+        "hash": "jAL0iU8Z4bkb2g9eV1amlQ==",
+        "segmentSize": 16,
+        "encryptedSegmentSize": 44
+       },
+       {
+        "hash": "J6nzQdfjfylj8lQw19AuJQ==",
+        "segmentSize": 16,
+        "encryptedSegmentSize": 44
+       },
+       {
+        "hash": "H5wE2BFB4bQodwnjkh4QCw==",
+        "segmentSize": 13,
+        "encryptedSegmentSize": 41
+       }
+      ]
+     },
+     "policy": "eyJ1dWlkIjoiNDNhMGZlZTQtZjk2Mi00NDg3LTlhOTUtOTZmNzM0OTMwZDhjIiwiYm9keSI6eyJkYXRhQXR0cmlidXRlcyI6W3siYXR0cmlidXRlIjoiaHR0cHM6Ly9leGFtcGxlLnRlc3QvYXR0ci9sZXZlbC92YWx1ZS9zZWNyZXQifSx7ImF0dHJpYnV0ZSI6Imh0dHBzOi8vZXhhbXBsZS50ZXN0L2F0dHIvdGVhbS92YWx1ZS9ibHVlIn1dLCJkaXNzZW0iOltdfX0="
+    }
+   }
+  },
+  {
+   "name": "rsa-4096-empty",
+   "seed": "ztdf vector rsa-4096-empty",
+   "key": "rsa-4096.pub.pem",
+   "kid": "r4",
+   "kas_url": "https://kas.example.test/kas",
+   "mime_type": "text/plain",
+   "attributes": [],
+   "segment_size": 2097152,
+   "plaintext_hex": "",
+   "payload_hex": "6631def0b769b70fb8b2496a2a95dad0751083e2d6b4f7ce0c942469",
+   "manifest": {
+    "schemaVersion": "4.3.0",
+    "payload": {
+     "type": "reference",
+     "url": "0.payload",
+     "protocol": "zip",
+     "isEncrypted": true,
+     "mimeType": "text/plain"
+    },
+    "encryptionInformation": {
+     "type": "split",
+     "keyAccess": [
+      {
+       "type": "wrapped",
+       "url": "https://kas.example.test/kas",
+       "protocol": "kas",
+       "wrappedKey": "a+OCodKRk0xpl7II9OfTBnWwD7W6eygBtTWjXz6LGtu4trYZcT6/xMg2sqTrL5GN4Af6dQaGzWwDb+tDSr6ztnFC8rTBY9C2cVbjndzOu67UN4kFl/2t+gM+9Ljka7mFyYYd9CqQMyvoKfG/YT4p6SbtUMHZGNnnHRKz6HaBoHLHm8NKjU4NE5Cxsj6PIRnkec0SYCFjwtFXuYUL+YkvtYYtRHKgY0z7Q6p0U1AG1IphoFQGN6xXXJ3JTEM8D/xe3kbzYkwdmEHL3tcoQbWjJZiZMGe2tiLlQWzHnmDvWVgZuxNRkMbGZr+Ik/bwucpWb6CZ2UwEYgZv5xQLavnCMFQTok52iIR2l0ZIu256b+Y/uY8/YEqmyA+YK7+ypYWY+i9BCaEc5V4QZ9jPM0W+ZKzmqXX00/ZXWRlj4O9MbPXR619x94rEekuG9TzJxF1GzuCaaOWLPWf0s363QtqP5Y3go9wUtiHkjfsDGIVIkARcxgZhfFLsjQ5Nj/tSxSZWYQ9mY3i4RubLHB0cmi7FC4sGkS9lNyFo/txW9RaHItnRtr11KmakHBrbKBGe+sR2rBHla6eLPJ4C1ovC0rHRfqHwzsprolypZDGNS9MFEMtCULAIMwMKycNTBv1XhWBOVrqDRU/hwUcN8LMjNyeUVTUGXl7jvrIij7v5HEXVUS8=",
+       "policyBinding": {
+        "alg": "HS256",
+        "hash": "MTc4MTA1YmQxOWI1YTg2YzgyMjVhZWNjYzAxZDgxNmIyZGM2Y2FmZTYzNjc1YWJiMDI4YjMxMWU0YmI5ZTNlZA=="
+       },
+       "kid": "r4",
+       "schemaVersion": "1.0"
+      }
+     ],
+     "method": {
+      "algorithm": "AES-256-GCM",
+      "iv": "",
+      "isStreamable": true
+     },
+     "integrityInformation": {
+      "rootSignature": {
+       "alg": "HS256",
+       "sig": "O26IWYcL8t7npGeCwqxl2bRfgJ2NWwCBGvRVbwCqaO0="
+      },
+      "segmentHashAlg": "GMAC",
+      "segmentSizeDefault": 2097152,
+      "encryptedSegmentSizeDefault": 2097180,
+      "segments": [
+       {
+        "hash": "KpXa0HUQg+LWtPfODJQkaQ==",
+        "segmentSize": 0,
+        "encryptedSegmentSize": 28
+       }
+      ]
+     },
+     "policy": "eyJ1dWlkIjoiNzJhMzkxNGEtZjgyMC00Zjg0LThlYTYtNjYzNzczODdlY2FiIiwiYm9keSI6eyJkYXRhQXR0cmlidXRlcyI6W10sImRpc3NlbSI6W119fQ=="
+    }
+   }
+  }
+ ]
+}
