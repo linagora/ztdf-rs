@@ -197,6 +197,11 @@ impl core::error::Error for TransportError {}
 /// answer with an error status is still an answer: only a request that fails to
 /// complete is an error.
 ///
+/// A transport follows no redirect: it gives it back as the answer that it is,
+/// or as an error. The client checks the [`KasEndpoint`] that the caller chose,
+/// and would not see the address that a redirect leads to, which may be plain
+/// `http://` to another machine.
+///
 /// The future that `post` returns need not be `Send`, so that a browser's
 /// `fetch` can be plugged in.
 pub trait HttpTransport {

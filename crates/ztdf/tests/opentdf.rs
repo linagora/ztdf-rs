@@ -335,6 +335,21 @@ fn reports_a_network_failure_apart_from_a_refusal() {
 }
 
 #[test]
+fn reports_a_redirect_as_one_that_is_not_followed() {
+    // What a transport hands over that follows no redirect. It is no refusal:
+    // the KAS has not answered.
+    let kas = FakeKas::new(Answer::Status(307, ""));
+
+    match decrypt(&kas) {
+        Err(Error::Kas(KasError::Network(message))) => assert_eq!(
+            message,
+            "HTTP status 307, a redirect, which is not followed"
+        ),
+        other => panic!("expected a network failure, got {other:?}"),
+    }
+}
+
+#[test]
 fn reports_an_answer_that_is_not_the_protocol() {
     let kas = FakeKas::new(Answer::Status(200, "<html>a proxy's error page</html>"));
 

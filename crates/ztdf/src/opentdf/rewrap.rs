@@ -197,10 +197,15 @@ pub(super) fn failed_status(response: &HttpResponse) -> KasError {
             .join(": "),
         None => String::new(),
     };
-    let reason = if reason.is_empty() {
-        format!("HTTP status {}", response.status)
-    } else {
+    let reason = if !reason.is_empty() {
         reason
+    } else if (300..400).contains(&response.status) {
+        format!(
+            "HTTP status {}, a redirect, which is not followed",
+            response.status
+        )
+    } else {
+        format!("HTTP status {}", response.status)
     };
     if (400..500).contains(&response.status) {
         KasError::refused(reason)
