@@ -99,6 +99,7 @@ export type ZtdfErrorCode =
   | "encrypt"
   | "options"
   | "aborted"
+  | "panic"
   | "too_large"
   | "unknown";
 

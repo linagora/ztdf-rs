@@ -21,6 +21,9 @@ use ztdf::{EncryptOptions, Error, KeyAlgorithm, Tdf, WrappingKey};
 use client::Client;
 use transport::FetchTransport;
 
+#[doc(hidden)]
+pub use call::spawn;
+
 /// The key that an object is wrapped for: the caller's, or the KAS's, which is
 /// asked for it. Giving both is a mistake that would leave the caller unsure of
 /// which key the object is for.

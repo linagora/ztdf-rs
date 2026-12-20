@@ -12,7 +12,7 @@ use wasm_bindgen::prelude::*;
 use ztdf::{EncryptError, Error, Integrity, KasError};
 
 /// A `ZtdfError` with this code and message.
-pub(crate) fn failure(code: &str, message: &str) -> JsValue {
+fn failure(code: &str, message: &str) -> JsValue {
     let error = JsError::new(message);
     error.set_name("ZtdfError");
     set(&error, "code", &code.into());
@@ -27,6 +27,15 @@ pub(crate) fn options(message: &str) -> JsValue {
 /// A `ZtdfError` for a call that the caller's signal ended.
 pub(crate) fn aborted() -> JsValue {
     failure("aborted", "the call was aborted: its signal says so")
+}
+
+/// A `ZtdfError` for a call that was pending when the module panicked, with the
+/// panic's own message.
+pub(crate) fn panicked(panic: &str) -> JsValue {
+    failure(
+        "panic",
+        &format!("the module met a bug, and the call cannot go on: {panic}"),
+    )
 }
 
 fn set(error: &JsError, name: &str, value: &JsValue) {

@@ -1,10 +1,16 @@
 //! How a call runs: in the background, as the promise that its caller holds.
 //! The call's own outcome settles the promise, unless the caller's signal
-//! aborts first.
+//! aborts first, or the module panics.
+//!
+//! A panic ends the module's work with a trap, which the host raises out of the
+//! task that the panic met, where no caller can catch it: the promise of a call
+//! whose work panics would never settle. So the module keeps the list of the
+//! calls that are pending, and its panic hook rejects them all.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::future::{Future, poll_fn};
 use std::rc::Rc;
+use std::sync::Once;
 use std::task::Poll;
 
 use js_sys::{Array, Function, Object, Promise, Reflect};
@@ -16,6 +22,72 @@ use crate::{error, options};
 /// What a call comes to: the value that its promise resolves to, or the error
 /// that it rejects with.
 type Outcome = Result<JsValue, JsValue>;
+
+#[wasm_bindgen]
+extern "C" {
+    /// `console.error`, where the message of a panic goes for whoever looks.
+    #[wasm_bindgen(js_namespace = console, js_name = error)]
+    fn console_error(message: &str);
+}
+
+thread_local! {
+    /// The calls that have not settled, each with the function that rejects its
+    /// promise.
+    static PENDING: RefCell<Vec<(u64, Function)>> = const { RefCell::new(Vec::new()) };
+    static LAST_CALL: Cell<u64> = const { Cell::new(0) };
+}
+
+/// A call on the list of the pending ones, until it is dropped.
+struct Pending(u64);
+
+impl Pending {
+    fn add(reject: Function) -> Self {
+        let id = LAST_CALL.with(|last| {
+            last.set(last.get() + 1);
+            last.get()
+        });
+        PENDING.with(|pending| pending.borrow_mut().push((id, reject)));
+        Self(id)
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        PENDING.with(|pending| pending.borrow_mut().retain(|(id, _)| *id != self.0));
+    }
+}
+
+/// Rejects every call that is pending, as a panic leaves none to go on.
+fn reject_pending(panic: &str) {
+    let rejecters = PENDING
+        .try_with(|pending| {
+            pending
+                .try_borrow_mut()
+                .map(|mut pending| std::mem::take(&mut *pending))
+        })
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+    let failure = error::panicked(panic);
+    for (_, reject) in rejecters {
+        let _ = reject.call1(&JsValue::UNDEFINED, &failure);
+    }
+}
+
+/// Puts the hook in that tells the pending calls, once. What was there goes on
+/// to run after it: a test's harness, or the standard library's own.
+fn watch_for_panics() {
+    static HOOKED: Once = Once::new();
+    HOOKED.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let message = info.to_string();
+            console_error(&message);
+            reject_pending(&message);
+            previous(info);
+        }));
+    });
+}
 
 /// Calls the method `name` of `target`, as `target.name(...args)` does.
 fn call_method(target: &JsValue, name: &str, args: &[&JsValue]) -> Result<JsValue, JsValue> {
@@ -74,10 +146,14 @@ fn is_aborted(signal: &JsValue) -> bool {
 /// at once if its `signal` is not one, or is aborted already, and it rejects
 /// as soon as the signal aborts later, whatever the work is waiting for. The
 /// work itself stops at its next step.
-pub(crate) fn spawn<F>(options: &JsValue, work: F) -> Promise
+///
+/// Not for callers of the package: it is the way in that the exports have, which
+/// a test of the module's reaction to a panic makes use of.
+pub fn spawn<F>(options: &JsValue, work: F) -> Promise
 where
     F: Future<Output = Outcome> + 'static,
 {
+    watch_for_panics();
     let signal = if options.is_object() {
         match options::signal(options) {
             Ok(signal) => signal,
@@ -97,6 +173,7 @@ where
         return promise;
     };
 
+    let pending = Pending::add(reject.clone());
     let aborted = Rc::new(Cell::new(false));
     let listener = signal
         .map(|signal| {
@@ -124,6 +201,7 @@ where
         })
         .await;
         drop(listener);
+        drop(pending);
         // The promise may be settled already, by the abort: it keeps the first.
         let _ = match outcome {
             Ok(value) => resolve.call1(&JsValue::UNDEFINED, &value),
