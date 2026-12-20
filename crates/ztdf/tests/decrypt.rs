@@ -36,6 +36,15 @@ fn decrypts_an_object_of_several_segments() {
 }
 
 #[test]
+fn decrypts_an_object_wrapped_for_an_elliptic_curve_key() {
+    // otdfctl 0.39.0, asked for `--wrapping-key-algorithm ec:secp256r1`: the key
+    // access object is `ec-wrapped` and holds the ephemeral key of the agreement
+    // (docs/interop-notes.md, O22). The KAS does the agreement and gives the key
+    // as for an RSA object, so there is nothing else to do for the reader.
+    assert_eq!(decrypt("hello-ec.tdf"), b"hello, ztdf\n");
+}
+
+#[test]
 fn decrypts_an_object_written_by_the_java_sdk() {
     // With the system metadata that the SDK adds to every object, and whose
     // binding the library verifies, no IV in the method, and an archive of data

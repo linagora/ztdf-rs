@@ -37,6 +37,7 @@ CLIENTID=the-client
 CLIENTSECRET='s3 cr&t="x\y'
 TOKENENDPOINT=http://keycloak.test/auth/realms/test/protocol/openid-connect/token
 PLATFORMURL=http://platform.test:8080
+KASURL=http://platform.test:8080/kas
 EOF
 cat >"$dist/features.txt" <<'EOF'
 # A comment, and then a blank line.
@@ -204,6 +205,72 @@ expect "decrypt leaves its diagnostics out of its output" is_empty err
 expect "decrypt does not log the token" test "$(grep -cF fake-token-123 "$work/cli.log")" -eq 0
 expect "decrypt does not log the secret" test "$(grep -cF -- 'cr&t' "$work/cli.log")" -eq 0
 
+# --- encrypt -----------------------------------------------------------------
+
+# The suite sets the options of an encryption in the environment: the media
+# type and the attributes, comma separated, which the tool takes as they come.
+echo "a plaintext" >"$work/plain.txt"
+cli XT_WITH_MIME_TYPE=text/plain XT_WITH_ATTRIBUTES=https://a.test/attr/x/value/y,https://b.test/attr/z/value/w \
+  encrypt "$work/plain.txt" "$work/written.tdf" ztdf
+expect "encrypt succeeds" test "$status" -eq 0
+expect "encrypt writes the object where it is asked" test -s "$work/written.tdf"
+expect "encrypt says nothing when it succeeds" is_empty out
+expect "encrypt calls the tool with the file, the output, the KAS and the platform of test.env" \
+  test "$(tr '\n' ' ' <"$work/calls/ztdf.args")" = "encrypt $work/plain.txt --output $work/written.tdf --kas-url http://platform.test:8080/kas --kas-endpoint http://platform.test:8080 --mime-type text/plain --attr https://a.test/attr/x/value/y,https://b.test/attr/z/value/w "
+# The KAS's public key is public: no token is asked for, none is given.
+expect "encrypt asks for no token" test ! -e "$work/calls/curl.args"
+expect "encrypt gives the tool no token" test -z "$(cat "$work/calls/ztdf.token")"
+
+cli encrypt "$work/plain.txt" "$work/bare.tdf" ztdf
+expect "encrypt without options succeeds" test "$status" -eq 0
+expect "encrypt without options gives the tool none" \
+  test "$(tr '\n' ' ' <"$work/calls/ztdf.args")" = "encrypt $work/plain.txt --output $work/bare.tdf --kas-url http://platform.test:8080/kas --kas-endpoint http://platform.test:8080 "
+
+# The tool's words and its status are the suite's to read, and nothing is
+# written for an object that the tool does not write.
+cli FAKE_ZTDF=refuse encrypt "$work/plain.txt" "$work/failed.tdf" ztdf
+expect "encrypt fails as the tool fails" test "$status" -eq 1
+expect "encrypt passes the tool's words on" \
+  test "$(cat "$work/err")" = "ztdf: object refused: the root signature does not match the segments"
+expect "encrypt writes nothing when the tool fails" test ! -e "$work/failed.tdf"
+
+# The key's algorithm is the adapter's to choose from the environment: the
+# suite's second pass has the library wrap for an EC key (docs/cross-sdk-suite.md).
+cli ZTDF_KAS_ALGORITHM=ec:secp256r1 encrypt "$work/plain.txt" "$work/ec.tdf" ztdf
+expect "encrypt asks the tool for the algorithm that the environment names" \
+  test "$(tr '\n' ' ' <"$work/calls/ztdf.args")" = "encrypt $work/plain.txt --output $work/ec.tdf --kas-url http://platform.test:8080/kas --kas-endpoint http://platform.test:8080 --algorithm ec:secp256r1 "
+
+# Or the key comes from a file, with its identifier, and the platform is not asked
+# for it: that is how a key that the platform does not give out is used.
+cli ZTDF_KAS_PUBLIC_KEY=/keys/kas-ec384-cert.pem ZTDF_KAS_KEY_ID=e2 encrypt "$work/plain.txt" "$work/p384.tdf" ztdf
+expect "encrypt gives the tool the key file that the environment names, and its identifier" \
+  test "$(tr '\n' ' ' <"$work/calls/ztdf.args")" = "encrypt $work/plain.txt --output $work/p384.tdf --kas-url http://platform.test:8080/kas --kas-public-key /keys/kas-ec384-cert.pem --kas-key-id e2 "
+cli ZTDF_KAS_PUBLIC_KEY=/keys/kas-ec384-cert.pem encrypt "$work/plain.txt" "$work/p384.tdf" ztdf
+expect "encrypt refuses a key file without its identifier" test "$status" -eq 2
+expect "encrypt names the identifier that it wants with a key file" says ZTDF_KAS_KEY_ID err
+expect "encrypt does not go on with a key file that has no identifier" test ! -e "$work/calls/ztdf.args"
+cli ZTDF_KAS_KEY_ID=e2 encrypt "$work/plain.txt" "$work/p384.tdf" ztdf
+expect "encrypt does not take an identifier for a key that it asks the platform for" test "$status" -eq 2
+expect "encrypt names the key file that the identifier goes with" says ZTDF_KAS_PUBLIC_KEY err
+
+# What the library writes is TDF 4.3.0 and nothing older, and carries no
+# assertion: an option for anything else is refused, not ignored.
+cli XT_WITH_TARGET_MODE=4.3.0 encrypt "$work/plain.txt" "$work/mode.tdf" ztdf
+expect "encrypt accepts to write TDF 4.3.0, which it does anyway" test "$status" -eq 0
+for option in XT_WITH_TARGET_MODE=4.2.2 'XT_WITH_ASSERTIONS=[{}]' XT_WITH_ECDSA_BINDING=true \
+  XT_WITH_PLAINTEXT_POLICY=true XT_WITH_VERIFY_ASSERTION_KEYS=keys.json XT_WITH_AN_OPTION_OF_A_LATER_SUITE=1; do
+  cli "$option" encrypt "$work/plain.txt" "$work/option.tdf" ztdf
+  expect "encrypt refuses ${option%%=*} instead of ignoring it" test "$status" -eq 2
+  expect "encrypt names ${option%%=*} when it refuses it" says "${option%%=*}" err
+  expect "encrypt does not go on with ${option%%=*}" test ! -e "$work/calls/ztdf.args"
+done
+cli XT_WITH_ASSERTIONS= XT_WITH_TARGET_MODE= encrypt "$work/plain.txt" "$work/unset.tdf" ztdf
+expect "encrypt takes an option that is set to nothing for an option that is not set" test "$status" -eq 0
+cli encrypt "$work/plain.txt" "$work/nano.tdf" nano
+expect "encrypt refuses a container that is not ztdf" test "$status" -eq 2
+cli encrypt "$work/plain.txt"
+expect "encrypt without its arguments is a usage error" test "$status" -eq 2
+
 # --- options the library cannot honour ---------------------------------------
 
 # Verifying assertions is no option for a reader that refuses every object
@@ -227,10 +294,6 @@ expect "decrypt takes an option that is set to nothing for an option that is not
 
 # --- what is not supported yet -----------------------------------------------
 
-cli encrypt "$work/object.tdf" "$work/encrypted.out" ztdf
-expect "encrypt fails, the library does not write objects yet" test "$status" -eq 1
-expect "encrypt says why" says "cannot encrypt" err
-expect "encrypt writes nothing" test ! -e "$work/encrypted.out"
 cli decrypt "$work/object.tdf" "$work/nano.out" nano
 expect "decrypt refuses a container that is not ztdf" test "$status" -eq 2
 expect "decrypt names the container it refuses" says "nano" err

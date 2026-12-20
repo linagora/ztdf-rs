@@ -92,7 +92,7 @@ jobs:
       # mount NFS; its own workflow installs the client the same way.
       - name: Install the NFS client
         run: command -v mount.nfs >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q nfs-common; }
-      - name: Run the suite, with the go SDK first, then with the library
+      - name: Run the suite, with the go SDK first, then with the library, then with its elliptic curve keys
         run: ci/xtest/run.sh all
       - name: Keep the reports
         if: always()
@@ -124,7 +124,8 @@ jobs:
           missing=0
           for commit in $(git rev-list --no-merges "$BASE..$HEAD"); do
             author=$(git log -1 --format='%an <%ae>' "$commit")
-            if ! git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$commit" | grep -qxF "$author"; then
+            trailers=$(git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$commit")
+            if ! grep -qxF "$author" <<<"$trailers"; then
               echo "::error::$(git log -1 --format='%h %s' "$commit") has no Signed-off-by: $author"
               missing=1
             fi

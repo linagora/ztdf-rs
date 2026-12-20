@@ -47,5 +47,6 @@ encrypt empty "$work/empty.txt"
 encrypt two-segments "$work/two-segments.txt"
 encrypt legacy-4.2.2 "$work/hello.txt" --target-mode 4.2.2
 encrypt with-assertion "$work/hello.txt" --with-assertions "$work/assertions.json"
+encrypt hello-ec "$work/hello.txt" --wrapping-key-algorithm ec:secp256r1
 
 ls -l "$fixtures"

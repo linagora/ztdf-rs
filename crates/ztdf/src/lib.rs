@@ -15,6 +15,23 @@
 //! Decryption is all or nothing and happens in memory: no plaintext is
 //! released unless the object's checks all pass.
 //!
+//! It also writes them, for a KAS whose public key the caller holds:
+//!
+//! ```no_run
+//! # fn example(plaintext: &[u8], pem: &str) -> Result<(), ztdf::Error> {
+//! let key = ztdf::WrappingKey::from_pem(pem)?.with_kid("r1");
+//! let options = ztdf::EncryptOptions::new("https://kas.example.com/kas", &key);
+//! let archive = ztdf::Tdf::encrypt(plaintext, &options)?.to_bytes()?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! Objects are written in memory, as TDF 4.3.0, with an HS256 root signature
+//! and GMAC segment hashes. No other algorithm is offered: a GMAC root signature
+//! can be forged without the key, and OpenTDF's readers refuse it. The KAS's key
+//! must have its identifier, as every object that the SDKs write records which
+//! key of the KAS wrapped its key.
+//!
 //! The key comes from a [`KeyAccessClient`]. [`opentdf::OpenTdfClient`] is the
 //! one for OpenTDF's KAS: the caller gives it the KAS's endpoint, a token and
 //! an HTTP transport, so that the library does no network input or output of
@@ -24,17 +41,23 @@
 mod archive;
 mod assertion;
 mod crypto;
+mod encrypt;
 mod error;
 mod kas;
 mod manifest;
 pub mod opentdf;
 mod payload;
 mod tdf;
+mod wrap;
 
-pub use error::{Error, Integrity, Unsupported};
-pub use kas::{KasError, KeyAccessClient, UnwrapRequest, UnwrappedKey};
+pub use encrypt::EncryptOptions;
+pub use error::{EncryptError, Error, Integrity, Unsupported};
+pub use kas::{
+    KasError, KeyAccessClient, PublicKeyAnswer, PublicKeyClient, UnwrapRequest, UnwrappedKey,
+};
 pub use manifest::{
-    EncryptionInformation, IntegrityInformation, KeyAccess, Manifest, Method, Payload,
-    PolicyBinding, RootSignature, Segment,
+    EncryptionInformation, IntegrityInformation, KeyAccess, KeyAccessType, Manifest, Method,
+    Payload, PolicyBinding, RootSignature, Segment,
 };
 pub use tdf::Tdf;
+pub use wrap::{Fingerprint, KeyAlgorithm, WrappingKey};

@@ -5,7 +5,7 @@
 # as it runs the shims of the go, java and js SDKs, from xtest/sdk/ztdf/dist/<version>/:
 #
 #   cli.sh decrypt <src-file> <dst-file> ztdf
-#   cli.sh encrypt <src-file> <dst-file> ztdf    (not yet: the library cannot write objects)
+#   cli.sh encrypt <src-file> <dst-file> ztdf
 #   cli.sh supports <feature>                    (exit status 0 when the library declares it)
 #
 # What it needs beside it: `ztdf`, the library's command line tool (or the one
@@ -13,11 +13,24 @@
 # (or the file that ZTDF_FEATURES_FILE names). The platform's address and the
 # client's credentials come from the suite's test.env, as for the other SDKs.
 #
-# Extended configuration of the suite (XT_WITH_*): the library honours none of it
-# yet, except XT_WITH_VERIFY_ASSERTIONS, which asks for nothing that it does not
-# do already: it refuses every object that carries an assertion. The adapter
-# refuses any other XT_WITH_* that a test sets, rather than ignore it, so that no
-# test passes for an option that the library did not honour.
+# `encrypt` asks the platform's KAS for its public key (which is public: it asks
+# for no token), and writes the object for the KAS of test.env (KASURL). The
+# algorithm of the key that it asks for is RSA 2048, unless
+#   ZTDF_KAS_ALGORITHM: names another (ec:secp256r1), as the suite's second pass does
+# or the key is not asked for, but read from a file, as the platform does not
+# give out all the keys that it holds (docs/interop-notes.md, K12):
+#   ZTDF_KAS_PUBLIC_KEY: the file, a PEM public key or certificate
+#   ZTDF_KAS_KEY_ID: the identifier that the KAS gave the key in the file, which
+#                    the object records: it is required with the file, and for
+#                    no other use
+#
+# Extended configuration of the suite (XT_WITH_*): the library honours
+# XT_WITH_MIME_TYPE and XT_WITH_ATTRIBUTES when it encrypts, XT_WITH_TARGET_MODE
+# when it is 4.3.0, which is all that it writes, and XT_WITH_VERIFY_ASSERTIONS
+# when it decrypts, which asks for nothing that it does not do already: it
+# refuses every object that carries an assertion. The adapter refuses any other
+# XT_WITH_* that a test sets, rather than ignore it, so that no test passes for
+# an option that the library did not honour.
 #   XT_CLI_LOG: a file that the adapter appends its diagnostics to, when the suite names one
 #
 # Everything that the tool says goes to the suite as it is, and so does its exit
@@ -72,10 +85,6 @@ if [[ "$container" != ztdf ]]; then
   echo "Unsupported container format: $container" >&2
   exit 2
 fi
-if [[ "$command" == encrypt ]]; then
-  echo "ztdf cannot encrypt yet: the library does not write objects" >&2
-  exit 1
-fi
 
 # The suite's test.env says where the platform is, and what client to be. It is
 # in the closest directory above this one that has one: the suite's xtest.
@@ -90,12 +99,24 @@ done
 # shellcheck disable=SC1091
 source "$suite_dir/test.env"
 
-# An option that a test sets and the library does not honour: refuse it.
+# An option that a test sets and the library does not honour: refuse it. What
+# is honoured depends on what is asked: a reader has nothing to do with the
+# media type of an object that it reads.
+if [[ "$command" == encrypt ]]; then
+  honoured=" XT_WITH_MIME_TYPE XT_WITH_ATTRIBUTES XT_WITH_TARGET_MODE "
+else
+  honoured=" XT_WITH_VERIFY_ASSERTIONS "
+fi
 while IFS= read -r option; do
-  [[ "$option" == XT_WITH_VERIFY_ASSERTIONS ]] && continue
+  [[ "$honoured" == *" $option "* ]] && continue
   echo "ztdf does not support $option, which this test sets" >&2
   exit 2
 done < <(env | sed -n 's/^\(XT_WITH_[A-Za-z0-9_]*\)=..*/\1/p')
+# The only format that the library writes is the one that it writes anyway.
+if [[ "$command" == encrypt && -n "${XT_WITH_TARGET_MODE:-}" && "$XT_WITH_TARGET_MODE" != 4.3.0 ]]; then
+  echo "ztdf does not support XT_WITH_TARGET_MODE=$XT_WITH_TARGET_MODE: it writes TDF 4.3.0 only" >&2
+  exit 2
+fi
 
 ztdf=${ZTDF_BIN:-$SCRIPT_DIR/ztdf}
 if [[ ! -x "$ztdf" ]]; then
@@ -140,6 +161,39 @@ authenticate() {
     exit 1
   fi
 }
+
+if [[ "$command" == encrypt ]]; then
+  # The KAS's public key is public: there is no token to get. The KAS's own
+  # address is the one of test.env, which the object records; the platform is
+  # where the key is asked for, unless the key is in a file.
+  # shellcheck disable=SC2154
+  args=(encrypt "$src" --output "$dst" --kas-url "$KASURL")
+  if [[ -n "${ZTDF_KAS_PUBLIC_KEY:-}" ]]; then
+    # A key from a file comes with the identifier that the KAS gave it, which the
+    # object records.
+    if [[ -z "${ZTDF_KAS_KEY_ID:-}" ]]; then
+      echo "ztdf does not write for ZTDF_KAS_PUBLIC_KEY without ZTDF_KAS_KEY_ID, the identifier that the KAS gave the key" >&2
+      exit 2
+    fi
+    args+=(--kas-public-key "$ZTDF_KAS_PUBLIC_KEY" --kas-key-id "$ZTDF_KAS_KEY_ID")
+  elif [[ -n "${ZTDF_KAS_KEY_ID:-}" ]]; then
+    echo "ztdf does not take ZTDF_KAS_KEY_ID without ZTDF_KAS_PUBLIC_KEY, the file that it is the identifier of" >&2
+    exit 2
+  else
+    args+=(--kas-endpoint "$PLATFORMURL")
+  fi
+  if [[ -n "${XT_WITH_MIME_TYPE:-}" ]]; then
+    args+=(--mime-type "$XT_WITH_MIME_TYPE")
+  fi
+  if [[ -n "${XT_WITH_ATTRIBUTES:-}" ]]; then
+    args+=(--attr "$XT_WITH_ATTRIBUTES")
+  fi
+  if [[ -n "${ZTDF_KAS_ALGORITHM:-}" ]]; then
+    args+=(--algorithm "$ZTDF_KAS_ALGORITHM")
+  fi
+  xtlog "$ztdf" "${args[@]}"
+  exec "$ztdf" "${args[@]}"
+fi
 
 authenticate
 xtlog "$ztdf" decrypt "$src" --output "$dst" --kas-endpoint "$PLATFORMURL"

@@ -57,7 +57,7 @@ pub(super) fn request_body(
 ) -> Result<Vec<u8>, KasError> {
     let key_access = request.key_access;
     let mut object = json!({
-        "type": key_access.kind,
+        "type": key_access.kind.as_str(),
         "url": key_access.url,
         "protocol": key_access.protocol,
         "wrappedKey": key_access.wrapped_key,
@@ -70,6 +70,9 @@ pub(super) fn request_body(
         ("kid", &key_access.kid),
         ("sid", &key_access.sid),
         ("encryptedMetadata", &key_access.encrypted_metadata),
+        // An object wrapped for an elliptic curve key: the KAS needs the
+        // ephemeral key to make the agreement (docs/interop-notes.md, K14).
+        ("ephemeralPublicKey", &key_access.ephemeral_public_key),
     ] {
         if let Some(value) = value {
             object[field] = json!(value);
@@ -187,7 +190,7 @@ pub(super) fn read_response(
 /// An answer with an error status: a Connect error, whose code and message say
 /// why. A status of the 4xx class is the KAS saying no. Another one is the
 /// KAS, or what stands in front of it, failing to answer.
-fn failed_status(response: &HttpResponse) -> KasError {
+pub(super) fn failed_status(response: &HttpResponse) -> KasError {
     let error: Option<ConnectError> = serde_json::from_slice(&response.body).ok();
     let reason = match error {
         Some(ConnectError { code, message }) => [code, message]

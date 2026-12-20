@@ -12,15 +12,18 @@ library claims:
 - every feature that the library declares (`--features`, ci/xtest/features.txt)
   had its tests run and pass, at least as many as the file says: a feature is
   declared only when its tests pass;
-- no test was skipped for a feature that is declared, which is what an adapter
-  that says no to a feature it declares looks like;
+- no test was skipped, in words that name the library, for a feature that is
+  declared, which is what an adapter that says no to a feature it declares looks
+  like (a skip that names the SDK on the other side of a pair is not the
+  library's);
 - every feature that is declared is one that the suite knows (`--suite-tdfs`),
   so that a typo does not declare a feature to nobody, and none is declared
   and left out (`--exclusions`) at once.
 
 What is skipped is listed with its reason, and with the reason that
 ci/xtest/exclusions.txt gives when the skip is for a feature that the library
-leaves out, so that nothing is skipped in silence.
+leaves out and its words name the library, so that nothing is skipped in
+silence.
 
 Usage: check-report.py REPORT.xml --sdk ztdf@main [--min-passed N]
            [--features FILE] [--exclusions FILE] [--suite-tdfs tdfs.py]
@@ -168,7 +171,9 @@ def problems_of(cases, args):
         if feature.name in args.excluded_features:
             problems.append(f"the feature {feature.name} is declared and excluded at once")
     for case in of_sdk:
-        if case.outcome != "skipped":
+        if case.outcome != "skipped" or args.sdk not in case.reason:
+            # A cell can skip because the SDK on its other side lacks a feature,
+            # now that the library encrypts as well: that says nothing of it.
             continue
         for name in declared:
             if f"[{name}]" in case.reason or f"support {name}" in case.reason:
@@ -201,7 +206,8 @@ def summary(cases, args):
         for reason, count in sorted(reasons.items(), key=lambda item: (-item[1], item[0])):
             why = ""
             for name, excluded in args.excluded_features.items():
-                if any(phrase in reason for phrase in excluded.phrases):
+                # Only a skip that names the library is for what it leaves out.
+                if args.sdk in reason and any(phrase in reason for phrase in excluded.phrases):
                     why = f"  <- {name} is left out: {excluded.why}"
                     break
             lines.append(f"  {count:4d}  {reason[:150]}{why}")
