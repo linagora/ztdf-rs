@@ -83,6 +83,13 @@ The cross-SDK suite job has offline tests, which need neither Docker nor a netwo
 ci/xtest/test-offline.sh
 ```
 
+The fuzz targets are a crate of their own, which is not part of the workspace: they need a nightly toolchain and a C++ compiler. CI runs each for 30 seconds on every push, and [docs/fuzzing.md](docs/fuzzing.md) says how to run them for longer:
+
+```sh
+ci/fuzz/install.sh
+ci/fuzz/run.sh
+```
+
 ## Contributing
 
 Every commit is signed off under the [Developer Certificate of Origin](https://developercertificate.org/), as [CONTRIBUTING.md](CONTRIBUTING.md) explains. [GOVERNANCE.md](GOVERNANCE.md) says how decisions are made, and [MAINTAINERS.md](MAINTAINERS.md) who makes them. Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) says.
