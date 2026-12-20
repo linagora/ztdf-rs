@@ -2,8 +2,6 @@
 
 use core::fmt;
 
-use zeroize::Zeroizing;
-
 use crate::archive::Archive;
 use crate::assertion;
 use crate::crypto::{decode_base64, equal, hex, hmac_sha256};
@@ -105,25 +103,28 @@ impl Tdf {
         // object never reaches the KAS.
         let (spans, hashes) = self.layout()?;
 
-        let key = kas
+        // The key that the KAS released is the one copy of it that there is, and
+        // it wipes itself when it is dropped, at the end of this function: from
+        // here on the key is borrowed, never copied.
+        let released = kas
             .unwrap(UnwrapRequest {
                 key_access,
                 policy: &info.policy,
             })
             .await
             .map_err(Error::Kas)?;
-        let key = Zeroizing::new(<[u8; 32]>::try_from(key.as_bytes()).map_err(|_| {
+        let key: &[u8; 32] = released.as_bytes().try_into().map_err(|_| {
             KasError::protocol(format!(
                 "the KAS released a key of {} bytes, not 32",
-                key.as_bytes().len()
+                released.as_bytes().len()
             ))
-        })?);
+        })?;
 
-        check_policy_binding(&key, key_access, &info.policy)?;
-        payload::check_root_signature(&key, &info.integrity_information, &hashes)?;
-        assertion::verify_bindings(&key, &self.manifest.assertions, &hashes)?;
+        check_policy_binding(key, key_access, &info.policy)?;
+        payload::check_root_signature(key, &info.integrity_information, &hashes)?;
+        assertion::verify_bindings(key, &self.manifest.assertions, &hashes)?;
 
-        Ok(payload::decrypt(&key, &self.payload, &spans)?)
+        Ok(payload::decrypt(key, &self.payload, &spans)?)
     }
 }
 

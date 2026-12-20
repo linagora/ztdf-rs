@@ -3,11 +3,11 @@
 //! A segment is a 12 byte IV, the ciphertext, and the 16 byte authentication
 //! tag, with no additional data.
 
+use aes_gcm::AeadInOut;
 use aes_gcm::aead::inout::InOutBuf;
-use aes_gcm::{AeadInOut, Aes256Gcm, Key, KeyInit};
 use zeroize::Zeroizing;
 
-use crate::crypto::{IV_LEN, TAG_LEN, decode_base64, equal, hmac_sha256};
+use crate::crypto::{IV_LEN, TAG_LEN, cipher, decode_base64, equal, hmac_sha256};
 use crate::manifest::IntegrityInformation;
 use crate::{Error, Integrity};
 
@@ -98,7 +98,7 @@ pub(crate) fn decrypt(
     payload: &[u8],
     spans: &[Span],
 ) -> Result<Vec<u8>, Integrity> {
-    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
+    let aes = cipher(key);
     let total = spans.iter().map(|span| span.plain_len).sum();
     let mut plaintext = Zeroizing::new(vec![0_u8; total]);
     let mut written = 0;
@@ -108,14 +108,13 @@ pub(crate) fn decrypt(
         let (ciphertext, tag) = rest.split_at(span.plain_len);
         let out = &mut plaintext[written..written + span.plain_len];
         let buffer = InOutBuf::new(ciphertext, out).map_err(|_| Integrity::Segment { index })?;
-        cipher
-            .decrypt_inout_detached(
-                iv.try_into().map_err(|_| Integrity::Segment { index })?,
-                b"",
-                buffer,
-                tag.try_into().map_err(|_| Integrity::Segment { index })?,
-            )
-            .map_err(|_| Integrity::Segment { index })?;
+        aes.decrypt_inout_detached(
+            iv.try_into().map_err(|_| Integrity::Segment { index })?,
+            b"",
+            buffer,
+            tag.try_into().map_err(|_| Integrity::Segment { index })?,
+        )
+        .map_err(|_| Integrity::Segment { index })?;
         written += span.plain_len;
     }
     Ok(std::mem::take(&mut *plaintext))

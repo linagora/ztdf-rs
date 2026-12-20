@@ -19,7 +19,7 @@ use serde::Serialize;
 use zeroize::Zeroizing;
 
 use crate::archive;
-use crate::crypto::{IV_LEN, TAG_LEN, hex, hmac_sha256, random, seal};
+use crate::crypto::{IV_LEN, TAG_LEN, cipher, hex, hmac_sha256, random, seal};
 use crate::manifest::{
     EncryptionInformation, IntegrityInformation, KeyAccess, Manifest, Method, Payload,
     PolicyBinding, RootSignature, Segment,
@@ -252,6 +252,7 @@ fn segments<R: TryCryptoRng + ?Sized>(
     segment_size: usize,
 ) -> Result<Sealed, EncryptError> {
     let count = plaintext.len().div_ceil(segment_size).max(1);
+    let aes = cipher(key);
     let mut payload = vec![0_u8; plaintext.len() + count * (IV_LEN + TAG_LEN)];
     let mut segments = Vec::with_capacity(count);
     let mut hashes = Vec::with_capacity(count * TAG_LEN);
@@ -266,7 +267,7 @@ fn segments<R: TryCryptoRng + ?Sized>(
         let mut fresh_iv = [0_u8; IV_LEN];
         random(rng, &mut fresh_iv)?;
         iv.copy_from_slice(&fresh_iv);
-        let tag = seal(key, &fresh_iv, chunk, body)
+        let tag = seal(&aes, &fresh_iv, chunk, body)
             .map_err(|_| EncryptError::Segment(format!("segment {index} could not be sealed")))?;
         tag_out.copy_from_slice(&tag);
 
