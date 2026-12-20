@@ -94,6 +94,16 @@ fn zeros(len: usize) -> Value {
     Value::String(base64(&vec![0; len]))
 }
 
+/// Changes the bytes that the base64 text of `value` encodes, with `change`, and
+/// encodes them again. Rows use it for a hash or a signature that is the right
+/// one with a byte taken off or added, which a comparison that stops at the end
+/// of the shorter of two values takes for the right one.
+fn change_decoded(value: &mut Value, change: impl FnOnce(&mut Vec<u8>)) {
+    let mut bytes = base64_decode(value.as_str().expect("base64 text"));
+    change(&mut bytes);
+    *value = Value::String(base64(&bytes));
+}
+
 fn changed_objects() -> Vec<Row> {
     vec![
         row(
@@ -168,6 +178,69 @@ fn changed_objects() -> Vec<Row> {
             Expect::Integrity(Integrity::RootSignature),
         )
         .says(&["root", "signature"]),
+        // Each of the three comparisons that the key decides, of the binding, of
+        // the segments' hashes and of the root signature, is of the whole value:
+        // the right one cut short, or lengthened, is not the right one.
+        row(
+            "the policy binding is the right one without its last digit",
+            edit("hello.tdf", |manifest, _| {
+                change_decoded(
+                    &mut key_access(manifest)["policyBinding"]["hash"],
+                    |bytes| {
+                        bytes.pop();
+                    },
+                );
+            }),
+            Expect::Integrity(Integrity::PolicyBinding),
+        ),
+        row(
+            "the policy binding is the right one and a digit more",
+            edit("hello.tdf", |manifest, _| {
+                change_decoded(
+                    &mut key_access(manifest)["policyBinding"]["hash"],
+                    |bytes| {
+                        bytes.push(b'0');
+                    },
+                );
+            }),
+            Expect::Integrity(Integrity::PolicyBinding),
+        ),
+        row(
+            "a segment's hash is the right one without its last byte",
+            edit("hello.tdf", |manifest, _| {
+                change_decoded(&mut integrity(manifest)["segments"][0]["hash"], |bytes| {
+                    bytes.pop();
+                });
+            }),
+            Expect::Integrity(Integrity::SegmentHash { index: 0 }),
+        ),
+        row(
+            "a segment's hash is the right one and a byte more",
+            edit("hello.tdf", |manifest, _| {
+                change_decoded(&mut integrity(manifest)["segments"][0]["hash"], |bytes| {
+                    bytes.push(0);
+                });
+            }),
+            Expect::Integrity(Integrity::SegmentHash { index: 0 }),
+        ),
+        row(
+            "the root signature is the right one without its last byte",
+            edit("hello.tdf", |manifest, _| {
+                change_decoded(&mut integrity(manifest)["rootSignature"]["sig"], |bytes| {
+                    bytes.pop();
+                });
+            }),
+            Expect::Integrity(Integrity::RootSignature),
+        ),
+        row(
+            "the root signature is the right one and a byte more",
+            edit("hello.tdf", |manifest, _| {
+                change_decoded(&mut integrity(manifest)["rootSignature"]["sig"], |bytes| {
+                    bytes.push(0);
+                });
+            }),
+            Expect::Integrity(Integrity::RootSignature),
+        ),
         row(
             "the segments are listed in another order",
             edit("two-segments.tdf", |manifest, _| {
@@ -564,24 +637,31 @@ fn unbound() -> Expect {
     })
 }
 
+/// The claims of a binding of the Java SDK's kind: that its signature covers
+/// `covered`, and that the hash of the assertion is `claimed`.
+fn claims_of(covered: &[u8], claimed: &str) -> String {
+    format!(
+        r#"{{"assertionSig":"{}","assertionHash":"{claimed}"}}"#,
+        base64(covered)
+    )
+}
+
+/// What the binding of an assertion whose hash is `hash` covers, when it is
+/// bound to segments whose hashes are `aggregate`: those, then its own.
+fn covered_by(aggregate: &[u8], hash: &str) -> Vec<u8> {
+    [aggregate, &support::hex_decode(hash)].concat()
+}
+
 /// The claims of a binding of the Java SDK's kind, for the assertion whose
 /// hash is `hash`, bound to segments whose hashes are `aggregate`.
 fn claims(aggregate: &[u8], hash: &str) -> String {
-    let covered = [aggregate, &support::hex_decode(hash)].concat();
-    format!(
-        r#"{{"assertionSig":"{}","assertionHash":"{hash}"}}"#,
-        base64(&covered)
-    )
+    claims_of(&covered_by(aggregate, hash), hash)
 }
 
 /// As `claims`, with `claimed` as the hash that is claimed for the assertion,
 /// and the real hash in the signature that covers the segments.
 fn claims_with(aggregate: &[u8], hash: &str, claimed: &str) -> String {
-    let covered = [aggregate, &support::hex_decode(hash)].concat();
-    format!(
-        r#"{{"assertionSig":"{}","assertionHash":"{claimed}"}}"#,
-        base64(&covered)
-    )
+    claims_of(&covered_by(aggregate, hash), claimed)
 }
 
 const HS256: &str = r#"{"alg":"HS256"}"#;
@@ -600,10 +680,33 @@ fn with_binding(make: impl FnOnce(&[u8], &[u8], &str) -> String) -> Vec<u8> {
     })
 }
 
+/// `hello.tdf` with the system metadata, bound with the right key to claims
+/// that cover what they should, with `change` made to it.
+fn with_covered_changed(change: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    with_binding(|key, aggregate, hash| {
+        let mut covered = covered_by(aggregate, hash);
+        change(&mut covered);
+        jws(key, HS256, &claims_of(&covered, hash))
+    })
+}
+
 /// The Java SDK's fixture with the binding of its system metadata changed by `change`.
 fn java_with_binding(change: impl FnOnce(&mut Value)) -> Vec<u8> {
     edit("java-sdk.tdf", |manifest, _| {
         change(&mut manifest["assertions"][0]["binding"]);
+    })
+}
+
+/// The Java SDK's fixture with the bytes of the signature of its binding, which
+/// the last part of the token encodes, changed by `change`.
+fn java_with_signature_changed(change: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    java_with_binding(|binding| {
+        let token = binding["signature"].as_str().expect("a signature");
+        let (signing_input, mac) = token.rsplit_once('.').expect("a compact JWS");
+        let mut mac = URL_SAFE_NO_PAD.decode(mac).expect("base64url");
+        change(&mut mac);
+        binding["signature"] =
+            Value::String(format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(mac)));
     })
 }
 
@@ -630,6 +733,30 @@ fn bound_assertions() -> Vec<Row> {
                 let first = if mac.starts_with('A') { "B" } else { "A" };
                 binding["signature"] =
                     Value::String(format!("{signing_input}.{first}{}", &mac[1..]));
+            }),
+            unbound(),
+        ),
+        row(
+            "the signature of the binding is the right one without its last byte",
+            java_with_signature_changed(|mac| {
+                mac.pop();
+            }),
+            unbound(),
+        ),
+        row(
+            "the signature of the binding is the right one and a byte more",
+            java_with_signature_changed(|mac| mac.push(0)),
+            unbound(),
+        ),
+        row(
+            "the claims cover what they should and a byte more, and are signed with the right key",
+            with_covered_changed(|covered| covered.push(0)),
+            unbound(),
+        ),
+        row(
+            "the claims cover what they should without its last byte, and are signed with the right key",
+            with_covered_changed(|covered| {
+                covered.pop();
             }),
             unbound(),
         ),

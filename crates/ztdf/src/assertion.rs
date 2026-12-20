@@ -105,8 +105,13 @@ fn binding_holds(key: &[u8; 32], assertion: &Value, aggregate: &[u8]) -> Option<
 
     // What is signed must be about this assertion, and this object.
     let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(claims).ok()?).ok()?;
+    // The signature has held, so the claims are the key's own. The hash they
+    // give is of public text, so it is no secret, but a value that a key
+    // vouches for is compared like one: nothing in a verification is left to
+    // `==` for a reader to ask whether it matters.
     let hash = Sha256::digest(canonical(assertion)?.as_bytes());
-    if claims.get("assertionHash")?.as_str()? != hex(&hash) {
+    let claimed = claims.get("assertionHash")?.as_str()?;
+    if !equal(claimed.as_bytes(), hex(&hash).as_bytes()) {
         return None;
     }
     let covered = STANDARD

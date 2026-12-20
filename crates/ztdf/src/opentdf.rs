@@ -124,7 +124,13 @@ impl fmt::Debug for AccessToken {
 }
 
 /// An HTTP request that the client asks its transport to send: always a POST.
-#[derive(Clone, PartialEq, Eq)]
+///
+/// An `Authorization` header holds the access token, as plain text: the request
+/// is the transport's from the moment that the client hands it over, and what
+/// the transport does with its copies of the token, which wiping them is part
+/// of, is the transport's to do. The request has no `==`, which would compare
+/// the token byte by byte, and its `Debug` leaves out the values of the headers.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct HttpRequest {
     /// The URL.
