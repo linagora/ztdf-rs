@@ -1,0 +1,70 @@
+[package]
+name = "ztdf-fuzz"
+description = "Fuzz targets for the readers and writers of the ztdf crate"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/linagora/ztdf-rs"
+publish = false
+
+# Not a member of the workspace, so that `cargo test --workspace` and the
+# build on the minimum supported Rust version never build it: it needs a
+# nightly toolchain and a C++ compiler (docs/fuzzing.md).
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = { version = "1.5.0", features = ["derive"] }
+base64 = "0.23.1"
+libfuzzer-sys = "0.4.13"
+pollster = "1.0.3"
+rand_core = "0.10.1"
+rawzip = "0.5.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.0"
+ztdf = { path = "../crates/ztdf" }
+
+[[bin]]
+name = "archive"
+path = "fuzz_targets/archive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tamper"
+path = "fuzz_targets/tamper.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wrapping_key"
+path = "fuzz_targets/wrapping_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "public_key_answer"
+path = "fuzz_targets/public_key_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rewrap_answer"
+path = "fuzz_targets/rewrap_answer.rs"
+test = false
+doc = false
+bench = false
