@@ -108,6 +108,54 @@ jobs:
         if: always()
         run: ci/xtest/stack.sh down
 
+  # Every fuzz target of fuzz/ for a bounded time, from the seeds that are
+  # committed. A job of its own, so that it holds back none of the others. Every
+  # version that it runs with is in ci/fuzz/pins.env, which the first step reads.
+  # docs/fuzzing.md says what each target does and how to run a crash again.
+  fuzz:
+    name: Fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the pins
+        run: grep -E '^[A-Z_]+=' ci/fuzz/pins.env >> "$GITHUB_ENV"
+      - name: Install the stable toolchain
+        run: rustup toolchain install stable --profile minimal -c rustfmt -c clippy && rustup default stable
+      - name: Check the format and the lints of the fuzz crate
+        run: |
+          cargo fmt --manifest-path fuzz/Cargo.toml --check
+          cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Install the pinned nightly toolchain and cargo-fuzz
+        run: ci/fuzz/install.sh
+      - name: Fuzz each target
+        run: ci/fuzz/run.sh
+      - name: Keep what crashed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+
+  # The memory that the library frees, read by an allocator for the keys that it
+  # made: a crate of its own, outside the workspace, because its allocator needs
+  # `unsafe` code that the workspace forbids. It needs stable Rust only.
+  # docs/key-hygiene.md says what it looks for and what it cannot see.
+  heap-wiping:
+    name: Wiping of freed memory
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the stable toolchain
+        run: rustup toolchain install stable --profile minimal -c rustfmt -c clippy && rustup default stable
+      - name: Check the format and the lints of the crate
+        run: |
+          cargo fmt --manifest-path heap-wiping/Cargo.toml --check
+          cargo clippy --manifest-path heap-wiping/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Look at the memory that the library frees
+        run: cargo test --manifest-path heap-wiping/Cargo.toml --locked
+
   dco:
     name: Developer Certificate of Origin
     if: github.event_name == 'pull_request'

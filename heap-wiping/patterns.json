@@ -1,0 +1,56 @@
+{
+ "seed": "heap-wiping",
+ "dek": "ab7b54ad6cfaaf01defab083fe212f9d151149cf4ad0484b424e04033cb6c616",
+ "cases": {
+  "rsa-2048": {
+   "needles": {
+    "oaep_seed": "c23a48dc861e3f2f5366fb43c664c3c05fc0071c"
+   },
+   "wrapped_key": "AHIG5dREKUkKPYxdS+xNTsBmm83B128SNVRSUQNSdVbuBVKtOM24GIK1t916nZ6LpIF9GFGu/6NlCU5AC6HRPiNnxIb/8nhd9qVrqNgC5Ftx+pL+YPcBYSp1Nv6ZjOFI9YghegjuhxtW8G/quaQau5jvQazfvAlCHGYPPGifNN4tV11hEM5tjAaPEv/xGY55+44wKRttb/iEz6hDTEatkKo6CF0088URh4eS+mXBNp9wa/G+LUYGOOjKq6xuKor7VY6/yq1SSp1+/tjcqzJ7zIoLXCODaZFi5qtRGjps3cFh/jtYY0Y8W249/DpNv9ra5a6a2tVKxoGTAO3tIFvRGQ==",
+   "key": "rsa-2048.pub.pem"
+  },
+  "ec-p256": {
+   "needles": {
+    "ephemeral_secret": "c23a48dc861e3f2f5366fb43c664c3c05fc0071c8fed683fb09b5714983e7674",
+    "shared_secret": "cece7e8650f526f1b52e2232f83db45a1f309c848de1daf47daa56fbedbec25f",
+    "wrapping_key": "bc8bffef83b28ecb3485f874431924c9eb5892056574f03ff3d5f0a61db80ddd"
+   },
+   "wrapped_key": "SVsy/qbB1XoR/9ybkV8p0F63QkuIEz8ji90L1lbq6ZeZ2ufgOpEW9e7RSSuHD84mT74PXC4sVHRNYrTQ",
+   "ephemeral_public_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEupFlxS5U3YvXgZwXWNlDUFALKtEH\nTBLzWal+dU/HVFA5eI4WFenADRu9tnXWikPjEKvjiNHdetcx9nsv5MhQBA==\n-----END PUBLIC KEY-----\n",
+   "key": "ec-p256.pub.pem"
+  },
+  "ec-p384": {
+   "needles": {
+    "ephemeral_secret": "c23a48dc861e3f2f5366fb43c664c3c05fc0071c8fed683fb09b5714983e7674495b32fea6c1d57a11ffdc9b583d1f7b",
+    "shared_secret": "66edd228d0c5bfb9b6ed6cf5a3984985627f1e05e44517c2af8b91515bca6f942784ee95eeca45a21d1dffe029474b17",
+    "wrapping_key": "2fddaa9a2d5e80f37aa3361817dd3145c8c1e235996c55c16166b93918e5af03"
+   },
+   "wrapped_key": "2jwDvChQL9yRw2EKH/equUhR2xCe98T0ehdpecLdvDuvSMECLikfjUC89cZCvMi1tqbIbT2BDb4uOcVo",
+   "ephemeral_public_key": "-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEPzu2F5eClplZFb/20Z5rENvhQy0hq+Et\n6WqzcATKdhCj8Z2m408E5AN2BUb2Im5MuCmnp/k6z1NMPKGihIHsXO/Iw6RsKt7f\nVrp7y7XHfrhyrRRxkPLxklLO/OROH/yi\n-----END PUBLIC KEY-----\n",
+   "key": "ec-p384.pub.pem"
+  }
+ },
+ "types": {
+  "aes_256_gcm": {
+   "key": "ab7b54ad6cfaaf01defab083fe212f9d151149cf4ad0484b424e04033cb6c616",
+   "needles": {
+    "key": "ab7b54ad6cfaaf01defab083fe212f9d151149cf4ad0484b424e04033cb6c616"
+   }
+  },
+  "hmac_sha256": {
+   "key": "ab7b54ad6cfaaf01defab083fe212f9d151149cf4ad0484b424e04033cb6c616",
+   "needles": {
+    "inner_state": "26cfd98b99abf9e34c5ad003dda72e6dc4a3b737f4b0c9faf8aff2d94a898c3c",
+    "outer_state": "7cbd8363405c2979706d72dfb2196c160f1599797f0d9fedb8d8ec7ecc4baee3"
+   }
+  },
+  "hkdf_sha256": {
+   "salt": "aa17cf44585fe15fd634c27b9512d842b42af1bac6178d92161edb4e2abf8197",
+   "ikm": "cece7e8650f526f1b52e2232f83db45a1f309c848de1daf47daa56fbedbec25f",
+   "needles": {
+    "inner_state": "8b34bafedc7f6c03fd7886ca28f8416b62fe543fc1377e234679840c03640f37",
+    "outer_state": "f3e71f3adb000f57498b4b3e77aba5c1b7656c8b4d127c3f27fd6554f9ea2d81"
+   }
+  }
+ }
+}

@@ -30,7 +30,9 @@ struct PayloadSummary {
     mime_type: Option<String>,
     segments: usize,
     segment_size_default: u64,
-    plaintext_bytes: u64,
+    /// The sum of the segments' sizes, or nothing when it is more than a number
+    /// holds.
+    plaintext_bytes: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -95,6 +97,8 @@ impl Summary {
         let manifest = tdf.manifest();
         let info = &manifest.encryption_information;
         let integrity = &info.integrity_information;
+        // What the manifest says, which nobody vouches for: the sizes of an
+        // object that was made to be wrong can add up to more than a number holds.
         let plaintext_bytes = integrity
             .segments
             .iter()
@@ -103,7 +107,7 @@ impl Summary {
                     .segment_size
                     .unwrap_or(integrity.segment_size_default)
             })
-            .sum();
+            .try_fold(0_u64, u64::checked_add);
         let checks_without_key = match tdf.check_without_key() {
             Ok(()) => Checks {
                 passed: true,
@@ -174,15 +178,19 @@ impl Summary {
             },
         );
         let payload = &self.payload;
+        let plaintext = match payload.plaintext_bytes {
+            Some(bytes) => format!("{bytes} bytes of plaintext"),
+            None => "more bytes of plaintext than any number holds".into(),
+        };
         line(
             &mut out,
             format!(
-                "payload: {} ({}), {} segments of {} bytes at most, {} bytes of plaintext, media type {}",
+                "payload: {} ({}), {} segments of {} bytes at most, {}, media type {}",
                 payload.url,
                 payload.protocol,
                 payload.segments,
                 payload.segment_size_default,
-                payload.plaintext_bytes,
+                plaintext,
                 payload.mime_type.as_deref().unwrap_or("not given"),
             ),
         );

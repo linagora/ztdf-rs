@@ -11,6 +11,8 @@ A Rust implementation of the client side of the Zero Trust Data Format (ZTDF), c
 - A KAS client behind an interface of its own, independent of OpenTDF's KAS protocol.
 - Pure Rust cryptography, without OpenSSL, so that the same code runs natively and in WebAssembly.
 - Interoperability proven in CI by OpenTDF's cross-SDK test suite, in both directions against each OpenTDF SDK.
+- Keys wiped from memory after use, and secrets compared in constant time, as far as the crates that the library is built on let it: they do not let it wipe the padded key block that `hmac` builds on the stack, the pseudo-random key of `hkdf`, or some intermediate values of `rsa`'s private key operations, and a move of a value can leave a copy behind ([docs/key-hygiene.md](docs/key-hygiene.md)).
+- The readers fuzzed on every push ([docs/fuzzing.md](docs/fuzzing.md)).
 
 The library is written from the public specification and protocol definitions, without code from OpenTDF's SDKs, and published under the Apache License 2.0, which grants patent rights. Its first user is [DCS ONLYOFFICE](https://github.com/linagora/dcs-onlyoffice).
 
@@ -81,6 +83,19 @@ The cross-SDK suite job has offline tests, which need neither Docker nor a netwo
 
 ```sh
 ci/xtest/test-offline.sh
+```
+
+The fuzz targets are a crate of their own, which is not part of the workspace: they need a nightly toolchain and a C++ compiler. CI runs each for 30 seconds on every push, and [docs/fuzzing.md](docs/fuzzing.md) says how to run them for longer:
+
+```sh
+ci/fuzz/install.sh
+ci/fuzz/run.sh
+```
+
+The check of the memory that the library frees is a crate of its own too, because its allocator needs `unsafe` code, which the workspace forbids. It needs stable Rust only, and CI runs it on every push ([docs/key-hygiene.md](docs/key-hygiene.md)):
+
+```sh
+cargo test --manifest-path heap-wiping/Cargo.toml
 ```
 
 ## Contributing

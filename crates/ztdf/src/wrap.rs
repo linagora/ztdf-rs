@@ -23,9 +23,9 @@ use sha2::{Digest as _, Sha256};
 use x509_cert::Certificate;
 use x509_cert::der::{Decode as _, Encode as _, pem};
 use x509_cert::spki::{ObjectIdentifier, SubjectPublicKeyInfoRef};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
-use crate::crypto::{IV_LEN, TAG_LEN, random, seal};
+use crate::crypto::{IV_LEN, TAG_LEN, cipher, random, seal};
 use crate::{EncryptError, Error, KeyAccessType, PublicKeyClient};
 
 /// The fewest bits of an RSA modulus that an object is wrapped for.
@@ -377,8 +377,15 @@ where
 {
     let failed = |reason: &str| EncryptError::Wrap(reason.to_owned());
     let ephemeral = ephemeral_secret::<C, R>(rng)?;
-    let shared =
-        elliptic_curve::ecdh::diffie_hellman(ephemeral.to_nonzero_scalar(), public.as_affine());
+    // The scalar is `Copy`, so that dropping a copy wipes nothing: the one copy
+    // that is made is wiped here, by hand, once the key agreement is made.
+    let mut scalar = ephemeral.to_nonzero_scalar();
+    #[allow(
+        clippy::needless_borrows_for_generic_args,
+        reason = "passing the scalar itself would copy it again, and that copy would not be wiped"
+    )]
+    let shared = elliptic_curve::ecdh::diffie_hellman(&scalar, public.as_affine());
+    scalar.zeroize();
     let mut wrapping_key = Zeroizing::new([0_u8; 32]);
     Hkdf::<Sha256>::new(Some(&kdf_salt()), shared.raw_secret_bytes())
         .expand(&[], &mut *wrapping_key)
@@ -389,7 +396,7 @@ where
     let mut wrapped_key = vec![0_u8; IV_LEN + share.len() + TAG_LEN];
     wrapped_key[..IV_LEN].copy_from_slice(&nonce);
     let (ciphertext, tag_out) = wrapped_key[IV_LEN..].split_at_mut(share.len());
-    let tag = seal(&wrapping_key, &nonce, share, ciphertext)
+    let tag = seal(&cipher(&wrapping_key), &nonce, share, ciphertext)
         .map_err(|_| failed("the key could not be encrypted"))?;
     tag_out.copy_from_slice(&tag);
 

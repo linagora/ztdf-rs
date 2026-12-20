@@ -1,7 +1,7 @@
 //! The few primitives that reading and writing an object are made of.
 
 use aes_gcm::aead::inout::InOutBuf;
-use aes_gcm::{AeadInOut, Aes256Gcm, Key};
+use aes_gcm::{AeadInOut, Aes256Gcm};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hmac::{Hmac, KeyInit, Mac};
@@ -28,20 +28,28 @@ pub(crate) fn random<R: TryCryptoRng + ?Sized>(
         .map_err(|error| EncryptError::Random(error.to_string()))
 }
 
+/// The AES-256-GCM cipher of `key`, which wipes the key it holds when it is
+/// dropped.
+///
+/// The key is borrowed all the way into the cipher: no copy of it is made on the
+/// way, which a copy of the array would be, and no copy of it could be wiped.
+pub(crate) fn cipher(key: &[u8; 32]) -> Aes256Gcm {
+    Aes256Gcm::new(key.into())
+}
+
 /// Encrypts `plaintext` into `ciphertext`, which is as long, with AES-256-GCM
-/// under `key` and `iv`, and no additional data. It returns the tag.
+/// under the key of `aes` and `iv`, and no additional data. It returns the tag.
 ///
 /// An IV must never be used twice under a key: the caller draws a fresh one
 /// for each message.
 pub(crate) fn seal(
-    key: &[u8; 32],
+    aes: &Aes256Gcm,
     iv: &[u8; IV_LEN],
     plaintext: &[u8],
     ciphertext: &mut [u8],
 ) -> Result<[u8; TAG_LEN], aes_gcm::Error> {
-    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
     let buffer = InOutBuf::new(plaintext, ciphertext).map_err(|_| aes_gcm::Error)?;
-    let tag = cipher.encrypt_inout_detached(
+    let tag = aes.encrypt_inout_detached(
         (&iv[..]).try_into().map_err(|_| aes_gcm::Error)?,
         b"",
         buffer,

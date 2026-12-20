@@ -30,6 +30,10 @@ The library is written from the public specification and protocol definitions of
   4. What other OpenTDF SDKs write and read, by OpenTDF's own cross-SDK test suite with the library plugged in as an SDK, which CI runs: `ci/xtest`, described in [docs/cross-sdk-suite.md](docs/cross-sdk-suite.md). A feature that the library declares to the suite is declared only when its tests pass, and the job's own scripts are tested offline: `ci/xtest/test-offline.sh`.
 
   5. What the library writes, against known-answer vectors that another implementation made, from the same scripted random bytes: `crates/ztdf/tests/vectors.rs`. `crates/ztdf/tests/vectors/make-vectors.py` writes the vectors with Python's `cryptography`, `hashlib` and `hmac`, and RFC 8017's OAEP written out; it never runs the library. A computation that the writer and the reader make the same wrong way passes a round trip, and fails here.
+  6. What the library writes, read back whole, for a few hundred generated cases: `crates/ztdf/tests/roundtrip.rs`.
+  7. What the command line tool says of an object that was made to be wrong, with no platform: `crates/ztdf-cli/tests/inspect.rs` runs the tool on a fixture whose manifest is changed, and holds that it refuses the object as a tool does, and does not fall over.
+  8. Whether a key is wiped. The memory that the library frees is read, for the keys that it made, by an allocator: `heap-wiping/`, a crate of its own, outside the workspace, because the allocator needs `unsafe` code, which the workspace forbids. The features of the dependencies that do the wiping are held on by `crates/ztdf/tests/wiping.rs`, which stops compiling when one is taken out. [docs/key-hygiene.md](docs/key-hygiene.md) says what each checks, and what no test sees: the stack, the registers, and the time that a comparison takes.
+  9. What the readers make of bytes that nobody wrote, by the fuzz targets of `fuzz/`, which CI runs for a bounded time on every push ([docs/fuzzing.md](docs/fuzzing.md)). What fuzzing finds gets its test first, at one of the seams above, and its input is added to the seeds.
 
   Known-answer vectors for cryptography come with their source.
 - Before you push, run:
@@ -38,13 +42,20 @@ The library is written from the public specification and protocol definitions of
   cargo fmt --all --check
   cargo clippy --workspace --all-targets -- -D warnings
   cargo test --workspace
+  cargo fmt --manifest-path fuzz/Cargo.toml --check
+  cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+  cargo fmt --manifest-path heap-wiping/Cargo.toml --check
+  cargo clippy --manifest-path heap-wiping/Cargo.toml --all-targets -- -D warnings
+  cargo test --manifest-path heap-wiping/Cargo.toml
   ci/xtest/test-offline.sh
   ci/interop/stack.sh up && ci/interop/test.sh   # needs Docker
+  ci/fuzz/run.sh                                 # when you change what the library reads: needs a nightly toolchain
   ```
 
-  The images of the interoperability stack are pinned by digest, and `otdfctl` by version and checksum: change a pin deliberately, and say so in the commit.
+  The fuzz crate and `heap-wiping/` are not members of the workspace, so that `--workspace` does not reach them: the lines for them are their own. The images of the interoperability stack are pinned by digest, and `otdfctl` by version and checksum: change a pin deliberately, and say so in the commit.
 
 - The workspace forbids `unsafe` code.
+- In the library's code (`crates/ztdf/src`), a key, a share of a key or any other secret lives in a type that wipes itself, and a value that a key makes or vouches for is compared with `crypto::equal`, never with `==`. The tests, the command line tool and the crates outside the workspace are not held to it. No test sees the stack, or the time that a comparison takes whatever its values are, so types and review hold those: [docs/key-hygiene.md](docs/key-hygiene.md) lists what each secret lives in and every comparison, and a change that makes a new key adds it to the strings that `heap-wiping/` looks for.
 - Depend only on maintained crates under licences compatible with the Apache License 2.0, such as MIT, BSD, ISC or Apache-2.0, and name each new one in the pull request. Cryptography comes from pure Rust implementations, without OpenSSL, so that the code runs in WebAssembly.
 - Write commit messages in the [Conventional Commits](https://www.conventionalcommits.org/) form, `feat: ...`, `fix: ...` or `docs: ...`, with a subject in the imperative and a body that says why.
 - Keep a pull request to one subject. It is merged once the CI passes and a maintainer has approved it.
